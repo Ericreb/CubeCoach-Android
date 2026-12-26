@@ -1,0 +1,11 @@
+package dev.cubecoach.vision;
+import java.nio.ByteBuffer;
+final class Engine {
+    static { System.loadLibrary("coach"); }
+    static native long create();
+    static native void destroy(long ptr);
+    static native void reset(long ptr,int turns);
+    static native void demo(int[] argb,int n,float x,float y,float angle,boolean block,int pattern);
+    static native void analyze(long ptr,int[] argb,int w,int h,int n,int[] result);
+    static native boolean convert(ByteBuffer[] src,int[] strides,int rotation,int[] dst,int w,int h);
+}

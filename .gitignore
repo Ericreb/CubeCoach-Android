@@ -1,0 +1,15 @@
+.gradle/
+.idea/
+.cxx/
+local.properties
+out/
+build/
+*.apk
+*.jks
+*.keystore
+*.iml
+__pycache__/
+firmware/sdkconfig
+firmware/sdkconfig.old
+firmware/dependencies.lock
+firmware/managed_components/
