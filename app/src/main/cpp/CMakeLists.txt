@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.22)
 project(coach LANGUAGES CXX)
 set(core ${CMAKE_CURRENT_LIST_DIR}/../../../../core)
-add_library(coach SHARED bridge.cpp ${core}/vision.cpp ${core}/scene.cpp)
+add_library(coach SHARED bridge.cpp puzzle_jni.cpp ${core}/puzzle.cpp ${core}/vision.cpp ${core}/scene.cpp)
 target_include_directories(coach PRIVATE ${core})
 target_compile_features(coach PRIVATE cxx_std_17)
 target_compile_options(coach PRIVATE -fno-exceptions -fno-rtti -O2)
