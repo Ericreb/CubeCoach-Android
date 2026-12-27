@@ -16,6 +16,7 @@ final class CubeView extends View {
     interface Twist {void apply(int m);}
     Twist twist;
     boolean allowTurn;
+    Runnable onGrip;
     private Surface touch;
     private boolean turned;
     private float yaw=.61f,pitch=.47f, angle;
@@ -47,7 +48,7 @@ final class CubeView extends View {
     CubeView(Context c){
         super(c);dp=getResources().getDisplayMetrics().density;
         for(int i=0;i<surfaces.length;i++)surfaces[i]=new Surface();
-        setContentDescription("立体魔方。拖动查看各面，自由转动时可点选一面。");
+        setContentDescription("立体魔方。划外排拧层，拖空白处换视角，点面选择转层。");
         setClickable(true);
     }
     void set(int n,byte[] state){this.n=n;cells=state;move=-1;angle=0;invalidate();}
@@ -64,6 +65,13 @@ final class CubeView extends View {
             case MotionEvent.ACTION_DOWN:
                 getParent().requestDisallowInterceptTouchEvent(true);
                 x0=x;y0=y;swiped=turned=false;touch=null;
+                if(allowTurn&&onGrip!=null&&cells!=null&&scale>0){
+                    // Finish the current turn before hit-testing. Otherwise a
+                    // swipe on the moving layer can select the wrong sticker.
+                    for(int i=visible-1;i>=0;i--)if(surfaces[i].contains(x,y)){
+                        onGrip.run();geometry();break;
+                    }
+                }
                 if(allowTurn&&move<0){
                     for(int i=visible-1;i>=0;i--){
                         Surface p=surfaces[i];
@@ -86,12 +94,15 @@ final class CubeView extends View {
                 pitch=Math.max(-1.55f,Math.min(1.55f,pitch+dy*3.2f/getHeight()));
                 x0=x;y0=y;invalidate();return true;
             case MotionEvent.ACTION_UP:
-                if(!swiped&&listener!=null&&move<0){
+                if(!swiped&&touch!=null&&listener!=null&&move<0){
                     for(int i=visible-1;i>=0;i--)if(surfaces[i].color>=0 && surfaces[i].contains(x,y)){
                         listener.select(surfaces[i].face);break;
                     }
                     performClick();
                 }
+                getParent().requestDisallowInterceptTouchEvent(false);return true;
+            case MotionEvent.ACTION_CANCEL:
+                touch=null;swiped=true;
                 getParent().requestDisallowInterceptTouchEvent(false);return true;
             default:return true;
         }

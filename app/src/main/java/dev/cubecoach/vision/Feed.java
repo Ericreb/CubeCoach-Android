@@ -20,6 +20,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 // Never queue a second result behind a UI frame that hasn't been rendered.
 final class Feed {
     interface Listener {
+        default boolean useTracker(){return true;}
         void frame(int[] pixels,int width,int height,int[] result,int fps);
         void error(String message);
     }
@@ -83,7 +84,7 @@ final class Feed {
     };
     private void analyze(int w,int h){
         if(!busy.compareAndSet(false,true))return;
-        Engine.analyze(ptr,pix,w,h,n,result);
+        if(demo || listener.useTracker()) Engine.analyze(ptr,pix,w,h,n,result);
         long now=SystemClock.elapsedRealtime();
         ++count;
         if(now-window>=1000){fps=(int)(1000L*count/(now-window));window=now;count=0;}

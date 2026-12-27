@@ -90,3 +90,20 @@ extern "C" JNIEXPORT jboolean JNICALL API(convert)(JNIEnv* e,jclass,jobjectArray
     e->ReleaseIntArrayElements(dst,out,0);
     return true;
 }
+
+#include "guided.hpp"
+// Input coordinates are measured on the same upright frame as the overlay.
+extern "C" JNIEXPORT void JNICALL API(sample)(JNIEnv* e,jclass,jintArray pix,
+    jint w,jint h,jint n,jint x,jint y,jint side,jintArray result){
+    if(!pixelsOK(e,pix,w,h)||!result||e->GetArrayLength(result)<30)return;
+    auto p=e->GetIntArrayElements(pix,nullptr);
+    if(!p)return;
+    auto grid=cube::guided(reinterpret_cast<uint32_t*>(p),w,h,n,x,y,side);
+    e->ReleaseIntArrayElements(pix,p,JNI_ABORT);
+    jint out[30]{};
+    for(int i=0;i<9;++i){
+        out[i]=grid.color[i]; out[i+9]=grid.agreement[i]; out[i+18]=grid.rgb[i];
+    }
+    out[27]=grid.robust;out[28]=grid.horizontal;out[29]=grid.vertical;
+    e->SetIntArrayRegion(result,0,30,out);
+}
