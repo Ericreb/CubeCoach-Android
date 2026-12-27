@@ -10,6 +10,7 @@ import android.widget.TextView;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.Arrays;
+import java.util.ArrayList;
 
 /** Installed separately on the test emulator, never packaged with the app.
  * The pixel source replaces only the camera. Use the real frame listener,
@@ -25,7 +26,34 @@ public final class FrameTest extends Instrumentation {
     private Bundle params;
     private Activity a;
     private Object guide;
-    private Method frame,turn;
+    private Method frame,turn,measure,push,wide;
+    private Class<?> scan;
+    private final ArrayList<int[]> frames=new ArrayList<>();
+    private final ArrayList<Object> measured=new ArrayList<>();
+    private Object current;
+    // Replay the same prepared measurement as Feed for a repeated image.
+    // Cache by all pixels, never by labels, expected step or camera angle.
+    // A slow emulator may otherwise stall for >500 ms between identical
+    // frames just doing the synchronous two-plane pixel search on the UI.
+    private void prepareFrame()throws Exception{
+        if(scan==null)return;
+        for(int j=0;j<frames.size();j++)if(Arrays.equals(frames.get(j),pixels)){
+            current=measured.get(j);return;
+        }
+        long t=SystemClock.elapsedRealtime();
+        java.lang.reflect.Constructor<?> create=scan.getDeclaredConstructor(int.class);
+        create.setAccessible(true);
+        current=create.newInstance(3);
+        field(current,"follow").setBoolean(current,true);
+        push.invoke(current,pixels,240,320,.5f,.5f,.68f,t);
+        if((Integer)get(current,"edge")<0)wide.invoke(current,pixels);
+        frames.add(pixels.clone());measured.add(current);
+        Log.i(TAG,"Prepared "+frames.size()+" in "+(SystemClock.elapsedRealtime()-t)+"ms");
+    }
+    private void deliver()throws Exception{
+        if(scan==null)frame.invoke(a,pixels,240,320,raw,10);
+        else measure.invoke(a,pixels,240,320,raw,0,current,-1);
+    }
 
     @Override public void onCreate(Bundle b){params=b==null?new Bundle():b;start();}
     private interface Step {void run()throws Exception;}
@@ -51,6 +79,12 @@ public final class FrameTest extends Instrumentation {
             .putExtra("camera",false).putExtra("n",3).putExtra("cube",cube.clone());
         a=startActivitySync(intent);waitForIdleSync();
         frame=method(a.getClass(),"frame",int[].class,int.class,int.class,int[].class,int.class);
+        if(params.containsKey("prepared")){
+            scan=a.getClassLoader().loadClass(PKG+".Scan");
+            measure=method(a.getClass(),"measured",int[].class,int.class,int.class,int[].class,int.class,scan,int.class);
+            push=method(scan,"push",int[].class,int.class,int.class,float.class,float.class,float.class,long.class);
+            wide=method(scan,"wide",int[].class);
+        }
         turn=method(a.getClassLoader().loadClass(PKG+".Puzzle"),"turn",int.class,byte[].class,int.class);
         sync(()->{
             byte[] initial= cube.clone();
@@ -80,8 +114,8 @@ public final class FrameTest extends Instrumentation {
     }
     // Inverse pinhole projection. The right neighbor of the rolled orange
     // face is blue. No solver or tracker state is injected into the Activity.
-    private void drawTilt(){
-        double a=Math.toRadians(27),c=Math.cos(a),s=Math.sin(a),d=2.85;
+    private void drawTilt(double degrees){
+        double a=Math.toRadians(degrees),c=Math.cos(a),s=Math.sin(a),d=2.85;
         for(int j=0;j<320;j++)for(int i=0;i<240;i++){
             double u=(j-160)/313.0,v=(i-120)/313.0;
             double p=(d*c-.5)/(c+s*v),q=(d*s-.5)/(s-c*v);
@@ -98,25 +132,36 @@ public final class FrameTest extends Instrumentation {
             pixels[i+j*240]=ink|0xff000000;
         }
     }
-    private void show(int f,int quarter,int count)throws Exception{
-        draw(f,quarter);
-        for(int i=0;i<count;i++){
-            long t=SystemClock.elapsedRealtime();
-            sync(()->frame.invoke(a,pixels,240,320,raw,10));
-            SystemClock.sleep(Math.max(1,108+t-SystemClock.elapsedRealtime()));
+    // Pixel replay only. Optionally deliver a stationary sequence within
+    // one UI dispatch when the emulator cannot render even 2 frames/s.
+    // Leave the real clock, safety gaps, state machine and votes intact.
+    private void sequence(int count,boolean[] done,Step step)throws Exception{
+        int width=params.containsKey("batch")?8:1;
+        for(int i=0;i<count&&!done[0];i+=width){
+            int batch=Math.min(width,count-i);
+            sync(()->{
+                for(int j=0;j<batch&&!done[0];j++){
+                    long t=SystemClock.elapsedRealtime();
+                    step.run();
+                    if(!done[0]&&batch>1)SystemClock.sleep(Math.max(1,95+t-SystemClock.elapsedRealtime()));
+                }
+            });
+            if(batch==1)SystemClock.sleep(108);
         }
+    }
+    private void show(int f,int quarter,int count)throws Exception{
+        draw(f,quarter);prepareFrame();
+        sequence(count,new boolean[1],this::deliver);
     }
     // Read the cue on the UI thread immediately after the accepted frame.
     // On a software emulator e.g. screencap can take longer than the camera
     // continuity timeout. A following frame may correctly hide the arrow.
     // Do not patch application clocks, votes or the tracker's internal state.
     private void observe(int f,int quarter,int step,int cue,int other)throws Exception{
-        draw(f,quarter);
+        draw(f,quarter);prepareFrame();
         boolean[] seen={false};
-        for(int i=0;i<55&&!seen[0];i++){
-            long t=SystemClock.elapsedRealtime();
-            sync(()->{
-                frame.invoke(a,pixels,240,320,raw,10);
+        sequence(55,seen,()->{
+                deliver();
                 int index=(Integer)get(guide,"idx");
                 check(index<=step,"double count");
                 int actual=(Integer)get(guide,"shown");
@@ -125,15 +170,13 @@ public final class FrameTest extends Instrumentation {
                 seen[0]=index==step&&actual==cue&&(Integer)get(guide,"other")==other;
                 int[] route=(int[])get(guide,"path");
                 if(step<route.length&&cue<0)seen[0]&=(Integer)get(get(guide,"sight"),"goal")>=0;
-            });
-            SystemClock.sleep(Math.max(1,108+t-SystemClock.elapsedRealtime()));
-        }
+        });
         if(!seen[0])sync(()->log("TIMEOUT"));
         check(seen[0],"cue timeout at step "+step+" wanted "+cue+" off-plan "+other);
     }
     private void log(String label)throws Exception{
         String s=label;
-        for(String key:new String[]{"remaining","notation","status","hint","comparison"})
+        for(String key:new String[]{"remaining","notation","status","hint","comparison","metrics"})
             s+=" "+((TextView)get(guide,key)).getText();
         Log.i(TAG,s);
     }
@@ -142,7 +185,8 @@ public final class FrameTest extends Instrumentation {
         setup(longer);
         for(int i=0;i<5&&guide==null;i++){
             show(params.containsKey("field")?1:2,0,10);
-            sync(()->{guide=get(a,"guide");if(guide==null)Log.i(TAG,"scanning "+((TextView)get(a,"info")).getText());});
+            sync(()->{guide=get(a,"guide");if(guide==null)Log.i(TAG,"scanning "+((TextView)get(a,"info")).getText()+
+                " "+((TextView)get(a,"metrics")).getText()+" streak "+get(get(a,"scan"),"streak"));});
         }
         check(guide!=null,"guide did not open automatically");
         final int[][] answer={null};
@@ -171,14 +215,44 @@ public final class FrameTest extends Instrumentation {
             turn.invoke(null,3,cube,3);
             show(4,2,7);
             sync(()->{log("TILT");check((Integer)get(guide,"idx")==1,"blind back count");});
-            drawTilt();
-            boolean[] accepted={false};
-            for(int i=0;i<50&&!accepted[0];i++){
-                long t=SystemClock.elapsedRealtime();
-                sync(()->{frame.invoke(a,pixels,240,320,raw,10);accepted[0]=(Integer)get(guide,"idx")==2;});
-                SystemClock.sleep(Math.max(1,108+t-SystemClock.elapsedRealtime()));
+            boolean equal=params.containsKey("equal");
+            int[][] views=new int[2][];
+            Object[] readings=new Object[2];
+            for(int j=0;j<2;j++){
+                drawTilt(equal?44+2*j:27);prepareFrame();
+                views[j]=pixels.clone();readings[j]=current;
             }
-            check(accepted[0],"shallow tilt missed");
+            boolean[] accepted={false};
+            int[] index={0};
+            sequence(50,accepted,()->{
+                int j=index[0]++%2;
+                System.arraycopy(views[j],0,pixels,0,pixels.length);
+                current=readings[j];deliver();
+                accepted[0]=(Integer)get(guide,"idx")==2;
+            });
+            check(accepted[0],"tilt missed");
+            if(equal){
+                boolean[] aligned={false};
+                drawTilt(45);prepareFrame();
+                sequence(55,aligned,()->{
+                        deliver();
+                        check((Integer)get(guide,"idx")==2,"counted twice");
+                        int move=(Integer)get(guide,"shown");
+                        check(move<0||move==4,"changed grip on crossover: "+move);
+                        aligned[0]=move==4&&get(guide,"mainQuad")!=null;
+                });
+                check(aligned[0],"expected next projected arrow");
+                sync(()->{
+                    TextView meter=(TextView)get(guide,"metrics");
+                    check(meter.getText().toString().contains("3D"),"missing display statistics");
+                    check(meter.performClick()&&meter.getText().toString().contains("姿态"),"pose meter");
+                    Log.i(TAG,"DETAIL "+meter.getText());
+                    check(meter.performClick()&&meter.getText().toString().contains("相机"),"source meter");
+                    log("DUAL");
+                    check(Arrays.equals((byte[])get(guide,"state"),cube),"dual state");
+                });
+                SystemClock.sleep(Integer.parseInt(params.getString("screenshot","0"))*1000L);
+            }
             observe(4,2,2,4,-1);
             sync(()->{log("NEXT");check(Arrays.equals((byte[])get(guide,"state"),cube),"verified state");});
             return;

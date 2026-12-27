@@ -12,6 +12,7 @@ import android.os.HandlerThread;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.util.Size;
+import android.util.Range;
 import java.nio.ByteBuffer;
 import java.util.Collections;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -22,6 +23,9 @@ final class Feed {
     interface Listener {
         default boolean useTracker(){return true;}
         void frame(int[] pixels,int width,int height,int[] result,int fps);
+        default void measured(int[] pixels,int width,int height,int[] result,int fps,Scan prepared,int cameraFps){
+            frame(pixels,width,height,result,fps);
+        }
         void error(String message);
     }
     final HandlerThread thread=new HandlerThread("cube-frames");
@@ -39,8 +43,23 @@ final class Feed {
     private CameraDevice device;
     private CameraCaptureSession capture;
     private boolean failed;
+    private final Scan prepared;
+    private final ModelPose.Meter sensorFrames=new ModelPose.Meter();
+    private long lastCapture;
+    private int cameraRate=-1;
+    private final CameraCaptureSession.CaptureCallback results=new CameraCaptureSession.CaptureCallback(){
+        @Override public void onCaptureCompleted(CameraCaptureSession session,CaptureRequest request,TotalCaptureResult result){
+            if(closed||session!=capture)return;
+            Long ts=result.get(CaptureResult.SENSOR_TIMESTAMP);
+            if(ts==null)return;
+            sensorFrames.draw(ts);
+            cameraRate=sensorFrames.fps(ts);
+            lastCapture=SystemClock.elapsedRealtime();
+        }
+    };
     Feed(Context context,boolean sample,boolean selfie,int order,int displayRotation,Listener l){
         n=order;demo=sample;front=selfie;display=displayRotation;listener=l;
+        prepared=new Scan(n);prepared.follow=true;
         manager=(CameraManager)context.getSystemService(Context.CAMERA_SERVICE);
         thread.start();worker=new Handler(thread.getLooper());
     }
@@ -84,13 +103,20 @@ final class Feed {
     };
     private void analyze(int w,int h){
         if(!busy.compareAndSet(false,true))return;
-        if(demo || listener.useTracker()) Engine.analyze(ptr,pix,w,h,n,result);
+        boolean simple=demo||listener.useTracker();
+        if(simple)Engine.analyze(ptr,pix,w,h,n,result);
+        else{
+            // The UI can keep drawing while the native fit and two-plane
+            // search run. busy protects both buffers through UI consumption.
+            prepared.push(pix,w,h,.5f,.5f,.68f,SystemClock.elapsedRealtime());
+            if(n==3&&prepared.edge<0)prepared.wide(pix);
+        }
         long now=SystemClock.elapsedRealtime();
         ++count;
         if(now-window>=1000){fps=(int)(1000L*count/(now-window));window=now;count=0;}
-        final int frequency=fps;
+        final int frequency=fps,source=now-lastCapture<600?cameraRate:-1;
         ui.post(()->{
-            try{if(!closed)listener.frame(pix,w,h,result,frequency);}
+            try{if(!closed)listener.measured(pix,w,h,result,frequency,simple?null:prepared,source);}
             finally{busy.set(false);}
         });
     }
@@ -99,6 +125,28 @@ final class Feed {
         failed=true;
         shutdownCamera();
         ui.post(()->{if(!closed)listener.error(reason);});
+    }
+    // Ordinary preview sessions only. Never assume a high-speed recording
+    // mode is available to a YUV reader, or label a requested rate as real.
+    private Range<Integer> choose(CameraCharacteristics info,StreamConfigurationMap map,Size size){
+        try{
+            Range<Integer>[] ranges=info.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES);
+            long nanos=map.getOutputMinFrameDuration(ImageFormat.YUV_420_888,size);
+            Range<Integer> chosen=null;
+            if(ranges!=null)for(Range<Integer> r:ranges){
+                int hi=r.getUpper();
+                if(hi>60||hi<30||nanos>1_010_000_000L/hi)continue;
+                if(chosen==null||hi>chosen.getUpper()||
+                    hi==chosen.getUpper()&&Math.abs(r.getLower()-30)<Math.abs(chosen.getLower()-30))chosen=r;
+            }
+            return chosen;
+        }catch(RuntimeException unsupported){return null;}
+    }
+    private void preview(CameraDevice camera,Range<Integer> range) throws CameraAccessException {
+        CaptureRequest.Builder b=camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW);
+        b.addTarget(reader.getSurface());
+        if(range!=null)b.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE,range);
+        capture.setRepeatingRequest(b.build(),results,worker);
     }
     @SuppressLint("MissingPermission")
     private void open(){
@@ -120,6 +168,7 @@ final class Feed {
                 if(cost<lowest){best=s;lowest=cost;}
             }
             if(best==null){fail("此镜头没有兼容的视频格式");return;}
+            final Range<Integer> range=choose(info,map,best);
             reader=ImageReader.newInstance(best.getWidth(),best.getHeight(),ImageFormat.YUV_420_888,3);
             reader.setOnImageAvailableListener(this::receive,worker);
             manager.openCamera(id,new CameraDevice.StateCallback(){
@@ -133,9 +182,9 @@ final class Feed {
                                 if(closed || failed){session.close();return;}
                                 capture=session;
                                 try{
-                                    CaptureRequest.Builder b=camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW);
-                                    b.addTarget(reader.getSurface());
-                                    session.setRepeatingRequest(b.build(),null,worker);
+                                    if(range==null)preview(camera,null);
+                                    else try{preview(camera,range);}
+                                    catch(CameraAccessException|IllegalArgumentException rejected){preview(camera,null);}
                                 }catch(Exception ex){fail("相机启动失败，请切换镜头或重试");}
                             }
                             public void onConfigureFailed(CameraCaptureSession s){fail("该镜头不支持当前画面设置");}

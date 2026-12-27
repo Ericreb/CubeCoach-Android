@@ -3,7 +3,7 @@ package dev.cubecoach.vision;
 import java.util.Arrays;
 
 /**
- * Two adjoining 3x3 planes, one seen almost edge-on. A square finder can
+ * Two adjoining 3x3 planes, from a thin side to an equal-width pair. A square finder can
  * snap to three rows crossing the fold or lose its entire fit here. Start
  * with the pixels again; the square's angle is only a search prior.
  * No reference stickers, move history or predicted colors enter this fit.
@@ -13,19 +13,46 @@ final class Flank {
     // Both grids in screen order after rotating their shared edge flat.
     // edge 0/1/2/3 = U/R/D/L; -1 means an unreadable sticker.
     final byte[] front,cells;
-    private Flank(int side,byte[] main,byte[] neighbor,int n){
-        edge=side;front=main;cells=neighbor;count=n;
+    // Screen-space quads in the corresponding grid's TL, TR, BR, BL order.
+    // tilt is the main face's angle away from the camera, in radians.
+    final float roll,tilt,cx,cy,span;
+    final float[] quad=new float[8],sideQuad=new float[8];
+    private Flank(Fit fit,Search s,byte[] main,byte[] neighbor,int n,
+                  float height,float far,float end,float foldU,float farU,float endU){
+        edge=fit.edge;front=main;cells=neighbor;count=n;roll=fit.angle;
+        float width=fit.span,depth=fit.depth,v=fit.fold;
+        // The ratio of projected width to far-edge height removes perspective.
+        // Near the edge of the frame compensate for the viewing ray at the fold.
+        tilt=(float)(Math.atan2(depth/end,width/far)+Math.atan(v/(s.limit*1.30)));
+        float t=height/(height+far),midU=foldU+(farU-foldU)*t,midV=v-width*t;
+        cx=s.w*.5f+midU*s.tx+midV*s.ty;
+        cy=s.h*.5f+midU*s.ty-midV*s.tx;
+        span=(width+(height+far)*.5f)*.5f;
+        edge(s,quad,edge,foldU,v,height);
+        edge(s,quad,edge+2,farU,v-width,-far);
+        edge(s,sideQuad,edge,endU,v+depth,end);
+        edge(s,sideQuad,edge+2,foldU,v,-height);
+    }
+    private static void edge(Search s,float[] points,int first,float center,float v,float length){
+        for(int k=0;k<2;k++){
+            int i=((first+k)&3)*2;
+            float u=center+(k-.5f)*length;
+            points[i]=s.w*.5f+u*s.tx+v*s.ty;
+            points[i+1]=s.h*.5f+u*s.ty-v*s.tx;
+        }
     }
     // Reuse the histograms on the camera thread, never the camera buffer.
     private static final ThreadLocal<Search> CACHE=new ThreadLocal<Search>(){
         @Override protected Search initialValue(){return new Search();}
     };
     static Flank read(Scan s,int[] pixels){return read(s,pixels,-1);}
-    static Flank read(Scan s,int[] pixels,int side){
+    static Flank read(Scan s,int[] pixels,int side){return find(s,pixels,side,false);}
+    static Flank readWide(Scan s,int[] pixels){return find(s,pixels,-1,true);}
+    private static Flank find(Scan s,int[] pixels,int side,boolean wide){
         if(s==null||s.n!=3||pixels==null||side< -1||side>3||s.w<120||s.h<120||
                 s.w>320||s.h>320||pixels.length<s.w*s.h)return null;
         Search q=CACHE.get();
-        q.reset(s,pixels);
+        q.reset(s,pixels);q.wide=wide;
         try{return q.run(side);}
         finally{q.p=null;}
     }
@@ -73,6 +100,7 @@ final class Flank {
         int[] p;
         int w,h,limit;
         float roll;
+        boolean wide;
         // u runs along the fold, v runs from the main face toward its neighbor.
         float tx,ty;
         final int[][] votes=new int[ANGLES][SIZE];
@@ -139,17 +167,17 @@ final class Flank {
                     if(side>=0&&side!=e)continue;
                     for(int b=1;b<n-1;b++){
                         int fold=peaks[b];
-                        if((fold-R)*sign< -limit*.10f||sum[fold]<660)continue;
+                        if((fold-R)*sign< -limit*(wide?.20f:.10f)||sum[fold]<660)continue;
                         for(int a=b-sign;a>=0&&a<n;a-=sign){
                             int width=(fold-peaks[a])*sign;
-                            if(width<limit*.31f||width>limit*.89f)continue;
+                            if(width<limit*(wide?.25f:.31f)||width>limit*.89f)continue;
                             if(Math.abs((fold-R)*sign-width*.5f)>limit*.38f)continue;
                             int m1=peak(fold-sign*width*.37f,width*.05f);
                             int m2=peak(fold-sign*width*.71f,width*.05f);
                             if(Math.max(m1,m2)<680||Math.min(m1,m2)<245)continue;
                             for(int z=b+sign;z>=0&&z<n;z+=sign){
                                 int depth=(peaks[z]-fold)*sign;
-                                if(depth<Math.max(22,width*.16f)||depth>width*.62f)continue;
+                                if(depth<Math.max(22,width*.16f)||depth>width*(wide?1.015f:.62f))continue;
                                 int s1=peak(fold+sign*depth*.415f,depth*.065f);
                                 int s2=peak(fold+sign*depth*.74f,depth*.055f);
                                 if(Math.max(s1,s2)<605||Math.min(s1,s2)<185)continue;
@@ -249,7 +277,7 @@ final class Flank {
         Flank sample(Fit f){
             axis(f.angle+f.edge*1.5707963f);
             float w=f.span,depth=f.depth,start=f.fold;
-            if(!line(start-w*.19f,0,w*.90f,w*1.48f,f.span))return null;
+            if(!line(start-w*.19f,0,w*.90f,w*(wide?2.08f:1.48f),f.span))return null;
             int near=high[0]-low[0];
             if(!line(start-w*.84f,2,near*.72f,near*1.04f,f.span))return null;
             if(!line(start+depth*.57f,4,near*.59f,near*.95f,f.span))return null;
@@ -287,7 +315,9 @@ final class Flank {
                 }
             }
             if(n<8||m<7||main[4]<0||side[4]<0||main[4]%3==side[4]%3)return null;
-            return new Flank(f.edge,main,side,m);
+            float foldU=c0-(c2-c0)*(.19f/.65f);
+            return new Flank(f,this,main,side,m,height,width,end,foldU,
+                c2+(c2-c0)*(.16f/.65f),foldU+(c4-foldU)/.57f);
         }
     }
 }

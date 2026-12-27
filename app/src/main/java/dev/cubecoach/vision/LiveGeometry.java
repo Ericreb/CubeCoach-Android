@@ -28,6 +28,28 @@ final class LiveGeometry {
         }
         if(tilt)tilt(m,.449f,.34f);
     }
+    // Start in face coordinates, tilt about the shared crease, then apply
+    // image roll. Composing in this order means either of two observed faces
+    // gives the same physical orientation, even across a 45-degree handoff.
+    static void observedBasis(int grip,float radians,int edge,float amount,float[] m){
+        faceBasis(grip/4,grip&3,0,false,m);
+        if(edge>=0)tilt(m,edge==1?amount:edge==3?-amount:0,
+            edge==0?amount:edge==2?-amount:0);
+        float c=(float)Math.cos(radians),s=(float)Math.sin(radians);
+        for(int k=0;k<3;k++){
+            float x=m[k],y=m[k+3];
+            m[k]=c*x+s*y;
+            m[k+3]=c*y-s*x;
+        }
+    }
+    // Keep a little depth in the thumbnail when a single face is head-on.
+    // The bias affects drawing only. It vanishes when two faces are clear.
+    static void previewBasis(int grip,float radians,int edge,float amount,float[] m){
+        amount=edge<0?0:Math.max(0,Math.min(1.5707964f,amount));
+        observedBasis(grip,radians,edge,amount,m);
+        float bias=Math.max(0,1-Math.min(amount,1.5707964f-amount)/.66f);
+        if(bias>0)tilt(m,.32f*bias,.26f*bias);
+    }
     // Ordered corner faces lie above, lower right and lower left respectively.
     static void cornerBasis(int corner,float[] m,int[] diagonal){
         int[] f=CornerMath.FACES[corner];

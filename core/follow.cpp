@@ -165,6 +165,19 @@ struct Receding {
         }
         return total;
     }
+    // Project the very same geometry used to rectify stickers. The mapping
+    // reverses both transposition and scanning from the common ridge.
+    void project(const Quad& pose,float* p) const {
+        for(int j=0;j<4;j++){
+            float u=(j==1||j==2)?1.f:0.f,v=j>=2?1.f:0.f;
+            if(transposed)std::swap(u,v);
+            float t=pose.width<0?1-u:u;
+            float x=pose.start+pose.width*t,y=pose.y(t,v);
+            if(transposed)std::swap(x,y);
+            p[2*j]=.5f*w+x*b.c-y*b.s;
+            p[2*j+1]=.5f*h+y*b.c+x*b.s;
+        }
+    }
     bool sample(const Quad& pose,Grid& g) const {
         thread_local uint32_t tile[96*96];
         for(int j=0;j<96;j++)for(int i=0;i<96;i++){
@@ -243,6 +256,13 @@ struct Receding {
         if(!sample(pose,g))return best;
         bool valid=sample(other,second);
         if(valid&&((second.color[4]-1)/2==(g.color[4]-1)/2))return best;
+        if(valid){
+            project(pose,result.corners);project(other,result.corners+8);
+            float a=std::abs(pose.width)/((pose.bottom-pose.top)*pose.taper);
+            float b2=std::abs(other.width)/((other.bottom-other.top)*other.taper);
+            float ray=std::atan((width<0?start:-start)/(std::min(w,h)*1.3f));
+            result.tilt=std::clamp(std::atan2(b2,a)+ray,.07f,1.5f);
+        }
         result.adjacent=valid?second:Grid{};
         result.direction=valid?(transposed?(width>0?0:2):(width>0?3:1)):-1;
         float t=pose.fraction(.5f),x=start+width*t,y=pose.y(t,.5f);

@@ -17,13 +17,15 @@ import static dev.cubecoach.vision.LiveGeometry.*;
 final class LiveCube extends View {
     private static final float EYE=8.6f;
     private static final int AMBER=0xffffc657,MINT=0xff64efc9,ALERT=0xffff7061,DARK=0xff07101d;
-    private static final int ORBIT_MS=250, WAIT_MS=780, TWIST_MS=1500;
+    private static final int CORNER_ORBIT_MS=250, WAIT_MS=780, TWIST_MS=1500;
     private final float dp;
     private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path path=new Path();
     private final RectF oval=new RectF();
     private final float[] camera=new float[9],target=new float[9],spin=new float[9];
     private final float[] q0=new float[4],q1=new float[4],pt=new float[3],v=new float[3],p=new float[3];
+    private final ModelPose tracking=new ModelPose();
+    private final ModelPose.Meter draws=new ModelPose.Meter();
     private final int[] diagonal=new int[3];
     private final byte[] colors=new byte[54],preview=new byte[9];
     private final boolean[] placeholder=new boolean[6];
@@ -32,7 +34,7 @@ final class LiveCube extends View {
     private int viewing=-1;
     private float roll,cx,cy,scale,progress,lift;
     private long orbitStart=-1,twistStart;
-    private boolean stored,hasLive,released,frontVisible;
+    private boolean stored,hasLive,released,frontVisible,measured;
     private final Tile frame=new Tile();
 
     private static final class Tile {
@@ -75,25 +77,45 @@ final class LiveCube extends View {
         scan(order,state,f,live,quarterTurns,saved,radians,-1);
     }
     void scan(int order,byte[] state,int f,byte[] live,int quarterTurns,boolean saved,float radians,int edge){
+        display(order,state,f,live,quarterTurns,saved,radians,edge,false,0);
+    }
+    /** A measured camera angle, as opposed to a requested illustration.
+     * The canonical cube is copied only; orientation never commits stickers. */
+    void track(int order,byte[] state,int grip,float radians,int edge,float amount){
+        track(order,state,grip,radians,edge,amount,null,true);
+    }
+    void track(int order,byte[] state,int grip,float radians,int edge,float amount,byte[] live,boolean saved){
+        if(grip<0||grip>=24||edge< -1||edge>3||!Float.isFinite(radians)
+                ||edge>=0&&!Float.isFinite(amount))return;
+        display(order,state,grip/4,live,grip&3,saved,radians,edge,true,amount);
+    }
+    private void display(int order,byte[] state,int f,byte[] live,int quarterTurns,boolean saved,
+                         float radians,int edge,boolean observed,float amount){
         if((order!=2&&order!=3)||f<0||f>=6||state==null||state.length<6*order*order)return;
         quarterTurns&=3;
         boolean fresh=n!=order||index>=0||released;
-        boolean change=fresh||face!=f||turns!=quarterTurns||viewing!=edge;
-        viewing=edge;
         boolean showing=!saved&&live!=null&&live.length>=order*order;
-        boolean describe=change||saved!=stored||showing!=hasLive;
-        if(!describe&&Math.abs(radians-roll)<.003f
-            &&!different(state,colors,6*n*n)&&(!showing||!different(live,preview,n*n)))return;
+        boolean describe=fresh||face!=f||saved!=stored||showing!=hasLive;
+        boolean data=fresh||different(state,colors,6*order*order);
+        if(!observed&&!measured&&!describe&&!data&&turns==quarterTurns&&viewing==edge&&
+            Math.abs(radians-roll)<.003f&&(!showing||!different(live,preview,n*n)))return;
         index=-1;dir=0;face=f;turns=quarterTurns;stored=saved;hasLive=showing;roll=radians;
-        load(order,state);
+        measured=observed;viewing=edge;
+        if(data)load(order,state);
         if(showing)System.arraycopy(live,0,preview,0,n*n);
-        faceBasis(f,turns,roll,edge<0,target);
-        if(edge>=0)tilt(target,edge==1?.57f:edge==3?-.57f:.18f,
-            edge==0?.54f:edge==2?-.54f:.19f);
-        pose(change,fresh);
-        if(describe)
-            setContentDescription(accessDescription(saved,showing));
+        if(observed)previewBasis(4*f+turns,roll,edge,amount,target);
+        else{
+            faceBasis(f,turns,roll,edge<0,target);
+            if(edge>=0)tilt(target,edge==1?.57f:edge==3?-.57f:.18f,
+                edge==0?.54f:edge==2?-.54f:.19f);
+        }
+        orbitStart=-1;released=false;
+        if(fresh){tracking.reset();draws.reset();}
+        tracking.sample(target,System.nanoTime());
+        invalidate();
+        if(describe)setContentDescription(accessDescription(saved,showing));
     }
+    int drawFps(){return draws.fps(System.nanoTime());}
     private String accessDescription(boolean saved,boolean showing) {
         return "立体魔方，"+LABEL[face]+"面"+(saved?"已收录":showing?"颜色预览":"未收录");
     }
@@ -113,16 +135,16 @@ final class LiveCube extends View {
         twistStart=-1;
         invalidate();
     }
-    void release(){released=true;orbitStart=-1;}
+    void release(){released=true;orbitStart=-1;tracking.reset();draws.reset();}
     private static float smooth(float x){return x*x*(3-2*x);}
     private void tick(){
         long now=SystemClock.uptimeMillis();
-        boolean moving=orbitStart>=0&&now-orbitStart<ORBIT_MS;
-        if(moving)interpolate(q0,q1,smooth((now-orbitStart)/(float)ORBIT_MS),camera);
+        boolean moving=orbitStart>=0&&now-orbitStart<CORNER_ORBIT_MS;
+        if(moving)interpolate(q0,q1,smooth((now-orbitStart)/(float)CORNER_ORBIT_MS),camera);
         else {orbitStart=-1;System.arraycopy(target,0,camera,0,9);}
         progress=lift=0;
         if(index>=0&&dir!=0){
-            if(twistStart<0)twistStart=Math.max(now,orbitStart+ORBIT_MS)+WAIT_MS;
+            if(twistStart<0)twistStart=Math.max(now,orbitStart+CORNER_ORBIT_MS)+WAIT_MS;
             long elapsed=now-twistStart;
             if(elapsed<0){
                 if(!moving&&!released)postInvalidateDelayed(-elapsed);
@@ -253,9 +275,18 @@ final class LiveCube extends View {
     }
     @Override protected void onDraw(Canvas canvas){
         if(n==0||getWidth()<8||getHeight()<8||released)return;
-        tick();
         float w=getWidth()-getPaddingLeft()-getPaddingRight(),h=getHeight()-getPaddingTop()-getPaddingBottom();
         if(w<=0||h<=0)return;
+        long now=System.nanoTime();
+        draws.draw(now);
+        if(index>=0)tick();
+        else{
+            progress=lift=0;
+            // A model frame is paced by the display, independent of camera
+            // callbacks. Do not spin the draw loop when video has stopped.
+            if(tracking.frame(now,camera)||measured&&tracking.recent(now))
+                postInvalidateOnAnimation();
+        }
         cx=getPaddingLeft()+w*.5f;cy=getPaddingTop()+h*.5f;
         scale=Math.min(w,h)/3.58f;
         float size=2*scale/n;

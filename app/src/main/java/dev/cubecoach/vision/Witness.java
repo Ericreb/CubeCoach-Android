@@ -12,6 +12,11 @@ final class Witness {
         int face=Grip.world(g,edge<2?edge:edge+1);
         return face*4+ScanPose.predict(g/4,g&3,face);
     }
+    // Two equally wide faces can exchange roles frame to frame. Canonicalize
+    // BOTH face and edge, preserving roll and distinguishing different pairs.
+    static int pairKey(int g,int edge){
+        return Math.min(4*g+edge,4*neighbor(g,edge)+(edge^2));
+    }
     static int pose(int front,int side,int edge){
         if(front<0||side<0||front>5||side>5||edge<0||edge>3)return -1;
         for(int g=front*4;g<front*4+4;g++)if(neighbor(g,edge)/4==side)return g;

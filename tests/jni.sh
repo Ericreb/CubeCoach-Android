@@ -7,11 +7,11 @@ ${CXX:-c++} -std=c++17 -Wall -Wextra -Werror -O2 -Icore -I"$JAVA_HOME/include" -
 J=app/src/main/java/dev/cubecoach/vision
 "$JAVA_HOME/bin/javac" -d out/host $J/Engine.java tests/NativeCheck.java $J/Puzzle.java tests/PuzzleBridgeCheck.java $J/CornerMath.java $J/Scan.java tests/CornerCheck.java tests/ScanCheck.java \
     $J/LiveGeometry.java $J/ScanPose.java $J/FaceAlignment.java tests/AlignmentCheck.java tests/LiveGeometryCheck.java tests/PoseCheck.java tests/FlowCheck.java tests/SolidFlowCheck.java $J/SideHint.java $J/Grip.java tests/SideHintCheck.java tests/GripCheck.java tests/GuideFlowCheck.java $J/Sight.java $J/SolidCapture.java tests/SolidCaptureCheck.java tests/RedCaseCheck.java tests/SightCheck.java \
-    $J/Witness.java $J/Comfort.java $J/Flank.java $J/Motion.java $J/Follow.java tests/ComfortCheck.java tests/FlankCheck.java tests/MotionCheck.java tests/NaturalCheck.java
+    $J/Witness.java $J/Comfort.java $J/Flank.java $J/Motion.java $J/Follow.java tests/ComfortCheck.java tests/FlankCheck.java tests/MotionCheck.java tests/NaturalCheck.java $J/ModelPose.java tests/Model61Check.java tests/Flank61Check.java tests/Tilt61Check.java tests/Pipeline61Check.java tests/Cadence61Check.java
 "$JAVA_HOME/bin/java" -Djava.library.path=out/host -cp out/host dev.cubecoach.vision.NativeCheck
 "$JAVA_HOME/bin/java" -Djava.library.path=out/host -cp out/host dev.cubecoach.vision.PuzzleBridgeCheck
 "$JAVA_HOME/bin/java" -Djava.library.path=out/host -cp out/host dev.cubecoach.vision.CornerCheck
 "$JAVA_HOME/bin/java" -Djava.library.path=out/host -cp out/host dev.cubecoach.vision.ScanCheck "$@"
-for check in AlignmentCheck LiveGeometryCheck PoseCheck FlowCheck SolidFlowCheck SideHintCheck GripCheck GuideFlowCheck RedCaseCheck SolidCaptureCheck SightCheck ComfortCheck FlankCheck MotionCheck NaturalCheck; do
+for check in AlignmentCheck LiveGeometryCheck PoseCheck FlowCheck SolidFlowCheck SideHintCheck GripCheck GuideFlowCheck RedCaseCheck SolidCaptureCheck SightCheck ComfortCheck FlankCheck MotionCheck NaturalCheck Model61Check Flank61Check Tilt61Check Pipeline61Check Cadence61Check; do
     "$JAVA_HOME/bin/java" -Djava.library.path=out/host -cp out/host dev.cubecoach.vision."$check"
 done

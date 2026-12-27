@@ -25,6 +25,7 @@ public final class InputActivity extends Ui implements Feed.Listener {
     private Scan scan;
     private final SolidCapture solidCapture=new SolidCapture();
     private LiveCube model;
+    private MetricsBar metrics;
     private ScanPose pose;
     private LinearLayout summary;
     private TextView viewed,modeText,progress,progressLabel,frameMode,followingHint;
@@ -49,6 +50,10 @@ public final class InputActivity extends Ui implements Feed.Listener {
     private String error,lastMessage;
     @Override public void onCreate(Bundle saved){
         super.onCreate(saved);
+        // Ask for the normal display cadence or faster when already active.
+        WindowManager.LayoutParams params=getWindow().getAttributes();
+        params.preferredRefreshRate=Math.max(60f,getWindowManager().getDefaultDisplay().getRefreshRate());
+        getWindow().setAttributes(params);
         n=getIntent().getIntExtra("n",3);
         if(n!=2&&n!=3)n=3;
         source=getIntent().getByteArrayExtra("cube");
@@ -103,6 +108,7 @@ public final class InputActivity extends Ui implements Feed.Listener {
             if(video){if(pose.face>=0)face=pose.face;edit();}
             else {frameMode.performClick();}
         });
+        metrics=add(top,new MetricsBar(this,model),-1,22,0,3);
         film=add(top,box(true),-1,wide?32:40,0,4);
         LinearLayout bar=manualBar=add(top,box(true),-1,35,0,0);
         for(int k=0;k<6;k++){
@@ -208,6 +214,7 @@ public final class InputActivity extends Ui implements Feed.Listener {
         active=-1;indicate(face);
         title.setText(video?"相机录入":"六面录入");
         summary.setVisibility(View.VISIBLE);
+        metrics.setVisibility(video?View.VISIBLE:View.GONE);
         film.setVisibility(video?View.VISIBLE:View.GONE);
         manualBar.setVisibility(video?View.GONE:View.VISIBLE);
         orientation.setVisibility(video?View.GONE:View.VISIBLE);
@@ -255,8 +262,12 @@ public final class InputActivity extends Ui implements Feed.Listener {
     }
     private void edit(){video=false;stop();pose.clear();refresh();}
     private void showModel(int f,byte[] preview,int turns,float roll){
+        showModel(f,preview,turns,roll,-1,0);
+    }
+    private void showModel(int f,byte[] preview,int turns,float roll,int edge,float tilt){
         boolean stored=scan.filled(state,f);
-        model.scan(n,state,f,preview,turns,stored,roll);
+        if(video&&preview!=null)model.track(n,state,4*f+turns,roll,edge,tilt,preview,stored);
+        else model.scan(n,state,f,preview,turns,stored,roll);
         text(viewed,n==3?Puzzle.COLORS[f]+"色中心":Puzzle.LABEL[f]+"面");
         viewed.setTextColor(n==3?Puzzle.INK[f]:WHITE);
         text(modeText,stored?"已收录":preview==null?"待收录":"正在预览");
@@ -378,19 +389,33 @@ public final class InputActivity extends Ui implements Feed.Listener {
     private void resetScan(){pairChoice=null;pairCount=0;lastUp=-1;upStreak=0;scan.reset();solidCapture.reset();if(save!=null&&video)enabled(save,false);if(board!=null)board.invalidate();}
     private void stop(){
         if(feed!=null){feed.close();feed=null;}
-        error=null;drag=false;resetScan();board.image=null;
+        metrics.reset();error=null;drag=false;resetScan();board.image=null;
         if(guide!=null)guide.pause();
     }
     @Override public boolean useTracker(){return false;}
     @Override public void frame(int[] pixels,int w,int h,int[] r,int fps){
+        measured(pixels,w,h,r,fps,null,-1);
+    }
+    @Override public void measured(int[] pixels,int w,int h,int[] r,int fps,Scan prepared,int sensor){
         if(!video||!live||dialog||error!=null)return;
-        if(guide!=null){guide.frame(pixels,w,h);return;}
+        if(guide!=null){guide.frame(pixels,w,h,prepared,sensor);return;}
         if(board.image==null||board.image.getWidth()!=w||board.image.getHeight()!=h)
             board.image=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888);
         board.image.setPixels(pixels,0,w,0,0,w,h);
         long t=SystemClock.elapsedRealtime();
-        scan.push(pixels,w,h,cx,cy,SIZES[size],t);
+        scan.push(pixels,w,h,cx,cy,SIZES[size],t,prepared);
+        // Adjacent centers provide an early visual pose. The recording gate
+        // below remains independent, so a tilted preview never stores a face.
+        Flank side=scan.follow&&n==3&&scan.edge<0?scan.wide(pixels):null;
+        int e=side==null?scan.edge:side.edge;
+        byte[] a=side==null?scan.cells:side.front,b=side==null?scan.neighbor:side.cells;
+        int g=e<0?-1:Witness.pose(a[4],b[4],e);
+        if(g>=0){
+            showModel(g/4,a,g&3,side==null?scan.roll:side.roll,e,side==null?scan.tilt:side.tilt);
+            text(followingHint,"双面预览");
+        }
         if(scan.oblique){
+            metrics.sample(sensor,scan,side,g>=0,"核对",pairCount);
             // An oblique sample is for verification only. Do not project a
             // square guide on it, or mix it with square capture evidence.
             solidCapture.reset();upStreak=0;
@@ -416,9 +441,10 @@ public final class InputActivity extends Ui implements Feed.Listener {
         boolean recent=t-savedAt<950&&lastMessage!=null;
         boolean complete=doneCount()==6;
         boolean found=pose.update(scan,state,f);
-        if(found){
-            indicate(f);showModel(f,scan.cells,pose.turns,pose.roll);
+        if(found&&g<0){
+            indicate(f);showModel(f,scan.cells,pose.turns,scan.roll);
         }
+        metrics.sample(sensor,scan,side,found||g>=0,scan.stable?"稳定":found?"跟踪":"读色",0);
         String status;
         boolean warn=false;
         if(complete){

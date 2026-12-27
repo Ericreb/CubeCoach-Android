@@ -7,12 +7,19 @@ final class Scan {
     static final byte[] COLOR={-1,0,3,1,4,2,5};
     static final int[] ORDER={2,1,5,4,0,3};
     final int n;
-    final int[] measurements=new int[46],lastRGB=new int[9];
+    final int[] measurements=new int[63],lastRGB=new int[9];
     final byte[] cells,neighbor=new byte[9];
     int edge=-1;
     int x,y,side,w,h,seen,streak,quality;
     boolean oblique,aligned,stable,ready,solid,follow,located,weakGrid,nearSolid,solidGrid;
-    float roll;
+    float roll,tilt;
+    final float[] quad=new float[8],sideQuad=new float[8];
+    private boolean searched;
+    private Flank flank;
+    Flank wide(int[] pixels){
+        if(!searched){flank=Flank.readWide(this,pixels);searched=true;}
+        return flank;
+    }
     int evidence;
     long elapsed;
     private long since,previous,solidSince;
@@ -20,26 +27,41 @@ final class Scan {
     private float anchorRoll;
     Scan(int order){n=order;cells=new byte[n*n];reset();}
     void reset(){
-        edge=-1;Arrays.fill(cells,(byte)-1);streak=seen=quality=0;
+        searched=false;flank=null;tilt=0;edge=-1;Arrays.fill(cells,(byte)-1);streak=seen=quality=0;
         elapsed=since=previous=0;oblique=aligned=stable=ready=solid=located=weakGrid=nearSolid=solidGrid=false;solidFrames=0;roll=0;evidence=0;
     }
     int target(int requested){return n==3 && cells[4]>=0?cells[4]:requested;}
     void push(int[] pixels,int width,int height,float cx,float cy,float fraction,long time){
+        push(pixels,width,height,cx,cy,fraction,time,null);
+    }
+    // Feed owns prepared until the UI callback returns. Copy the measurements,
+    // not its history. Each consumer keeps its own stability window.
+    void push(int[] pixels,int width,int height,float cx,float cy,float fraction,long time,Scan prepared){
+        if(!follow||prepared==this||prepared!=null&&(prepared.w!=width||prepared.h!=height||n!=prepared.n||
+                cx!=.5f||cy!=.5f||fraction!=.68f))prepared=null;
+        searched=prepared!=null&&prepared.searched;
+        flank=searched?prepared.flank:null;
         w=width;h=height;
         side=Math.round(Math.min(w,h)*fraction);
         x=Math.max(0,Math.min(w-side,Math.round(cx*w-side*.5f)));
         y=Math.max(0,Math.min(h-side,Math.round(cy*h-side*.5f)));
         if(follow){
-            Engine.follow(pixels,w,h,n,x,y,side,measurements);
+            if(prepared==null)Engine.follow(pixels,w,h,n,x,y,side,measurements);
+            else System.arraycopy(prepared.measurements,0,measurements,0,measurements.length);
             x=measurements[30];y=measurements[31];side=measurements[32];
             roll=measurements[33]/10000f;evidence=measurements[34];oblique=evidence==1;located=evidence>1;
         }else{
             roll=0;evidence=0;oblique=located=false;
             Engine.sample(pixels,w,h,n,x,y,side,measurements);
         }
-        edge=-1;
+        edge=-1;tilt=0;
         if(oblique&&n==3&&measurements[45]>=0&&measurements[45]<4){
             edge=measurements[45];
+            tilt=measurements[46]/10000f;
+            for(int i=0;i<8;i++){
+                quad[i]=measurements[47+i]/16f;
+                sideQuad[i]=measurements[55+i]/16f;
+            }
             for(int i=0;i<9;i++){
                 neighbor[i]=COLOR[measurements[36+i]];
                 if(neighbor[i]<0)edge=-1;

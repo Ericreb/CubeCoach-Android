@@ -13,14 +13,23 @@ final class Follow {
     private final Motion motion=new Motion();
     int edge=-1, glimpse=-1, movement;
     boolean checking,more,orient;
-    private int pending=-1, requested=-1, lastKey=-1, votes, lastSeen=-1;
+    // Raw geometry comes from flank, or the native Scan when flank is null.
+    // pairGrip and pairEdge are the display convention AFTER applying swapped.
+    Flank flank;
+    int pairGrip=-1,pairEdge=-1,pairResult=Witness.UNKNOWN,anchorGrip=-1,votes;
+    boolean swapped;
+    private int pending=-1, requested=-1, lastKey=-1, lastSeen=-1;
     private long started,last,movingUntil,until;
     private boolean changed,fixIssued,anchored;
     Follow(Sight b){base=b;}
     void reset(){
         pending=requested=lastKey=lastSeen=edge=glimpse=-1;
         anchored=orient=fixIssued=checking=changed=false;votes=movement=0;movingUntil=until=0;
+        clearPair();anchorGrip=-1;
         motion.reset();base.resetVotes();
+    }
+    private void clearPair(){
+        flank=null;pairGrip=pairEdge=-1;pairResult=Witness.UNKNOWN;swapped=false;
     }
     private void clear(){
         pending=requested=-1;
@@ -42,36 +51,76 @@ final class Follow {
         int m=base.move;
         return actual/3==m/3?3*(m/3)+(m-actual+4)%4-1:Puzzle.inverse(actual);
     }
+    // Keep the on-screen reference face through the crossover. This affects
+    // presentation only: a vote is always based on both measured grids.
+    private void displayPair(int g,int side,float tilt){
+        int h=Witness.neighbor(g,side);
+        if(anchorGrip>=0&&anchorGrip/4==h/4)
+            swapped=tilt<=0||tilt>=.63f; // keep until nearer than ~36°
+        else if(anchorGrip>=0&&anchorGrip/4==g/4)
+            swapped=tilt>.94f; // change at ~54°
+        else swapped=tilt>.7853982f;
+        pairGrip=swapped?h:g;
+        pairEdge=swapped?side^2:side;
+        anchorGrip=pairGrip;
+    }
+
     // Share the same verification gate between native complete pairs and
     // shallow-tilt fits. Do not merge sticker samples from different times.
-    private boolean pair(int result,int side,long now,boolean possible){
+    private boolean pair(byte[] a,byte[] b,int side,float tilt,long now){
         base.interrupt();base.gap();
-        int g=witness.pose;
-        int key=(result+3)*128+4*g+side;
+        int result=pairResult=witness.read(base,a,b,side);
+        if(result==Witness.UNKNOWN||!base.tracker.armed&&result!=Witness.BEFORE){
+            // A new observation must first establish the expected BEFORE
+            // state. Never reinterpret contradictory planes as a flat face.
+            votes=0;
+            if(pending>=0)waitSide();
+            return false;
+        }
+        int raw=witness.pose;
+        displayPair(raw,side,tilt);
+        int key=(result+3)*128+Witness.pairKey(raw,side);
         if(votes==0||key!=lastKey||now<=last||now-last>480){
             lastKey=key;votes=0;started=now;
         }
-        last=now;votes++;
+        last=now;votes=Math.min(votes+1,1000);
         if(pending>=0)waitSide();
+        base.pose=pairGrip;
         if(votes<4||now-started<245)return false;
         if(result==base.move){
-            base.phase=ACCEPT;base.pose=g;return true;
+            base.phase=ACCEPT;return true;
         }
         if(result<0){more=true;return false;}
-        glimpse=side;base.pose=g;
-        if(result==Witness.BEFORE){
-            // A decisive observation of the unchanged cube cancels a suspected
-            // turn. A view that is also the goal may not cancel the request.
-            if(possible&&pending>=0){waitSide();more=true;return false;}
-            base.other=-1;clear();lastSeen=g;until=now+1600;anchored=false;
+        int g=pairGrip;
+        boolean before=result==Witness.BEFORE;
+        if(before){
+            // Even a crisp two-face image can hide a turn. Never reissue a
+            // pending instruction if the same picture fits its target, or
+            // if a previously detected mistake might still be present.
+            int h=Witness.neighbor(raw,side);
+            if(matchesPair(a,raw,b,h,base.move)||
+                    base.other>=0&&matchesPair(a,raw,b,h,base.other)){
+                if(pending>=0){waitSide();more=true;}
+                else {base.phase=PIVOT;base.goal=base.fallback();}
+                return false;
+            }
+            base.other=-1;
+            lastSeen=g;until=now+1600;anchored=false;
         }else{
-            base.other=result;checking=fixIssued=false;edge=-1;
-            pending=g;requested=side;changed=true;
+            base.other=result;
         }
-        if(pending<0){
-            base.phase=SEEK;base.goal=-1;base.cue=-1;
-        }
+        // This view already establishes both centers and the roll. Issue a
+        // grip-relative instruction here, without asking for a flat regrip.
+        // Retain the fallback edge in case only one face remains visible.
+        int best=Witness.edge(base,g);
+        cue(g,before?base.move:correction(result),best>=0?best:pairEdge);
+        edge=-1;
+        if(!before)glimpse=pairEdge;
         return false;
+    }
+    private boolean matchesPair(byte[] a,int g,byte[] b,int h,int move){
+        byte[] target=base.tracker.after[move];
+        return fits(a,g,target)&&fits(b,h,target);
     }
     private boolean fits(byte[] grid,int pose,byte[] state){
         for(int k=0;k<9;k++)if(grid[k]>=0&&grid[k]!=state[Witness.index(pose,k)])return false;
@@ -89,30 +138,13 @@ final class Follow {
         }else if(now>movingUntil)movement=Motion.IDLE;
 
         glimpse=-1;more=false;
-        if(base.tracker.armed||orient){
-            byte[] a=null,b=null;int side=-1;
-            if(s.oblique&&s.edge>=0){
-                a=s.cells;b=s.neighbor;side=s.edge;
-            }else if(orient||pending>=0||!s.located||s.oblique||s.quality<9||base.phase==VERIFY){
-                Flank f=Flank.read(s,pixels);
-                if(f!=null){a=f.front;b=f.cells;side=f.edge;}
-            }
-            if(side>=0){
-                int actual=witness.read(base,a,b,side);
-                if(actual!=Witness.UNKNOWN&&(base.tracker.armed||actual==Witness.BEFORE)){
-                    int g=witness.pose;
-                    boolean possible=actual==Witness.BEFORE&&fits(a,g,base.tracker.after[base.move])&&
-                        fits(b,Witness.neighbor(g,side),base.tracker.after[base.move]);
-                    return pair(actual,side,now,possible);
-                }
-                // Don't reinterpret contradictory adjacent planes as a flat face.
-                if(s.oblique||pending>=0){
-                    votes=0;base.interrupt();base.gap();
-                    if(pending>=0)waitSide();
-                    return false;
-                }
-            }
-        }
+        clearPair();
+        if(s.oblique&&s.edge>=0)
+            return pair(s.cells,s.neighbor,s.edge,s.tilt,now);
+        // A strong frontal fit can still have a usable second plane. The
+        // camera thread has already searched this frame and cached the fit.
+        flank=s.wide(pixels);
+        if(flank!=null)return pair(flank.front,flank.cells,flank.edge,flank.tilt,now);
         votes=0;
         boolean ready=s.located&&!s.oblique&&s.aligned&&s.quality==9&&s.seen==9;
         if(pending>=0&&!ready)changed=true;
@@ -147,6 +179,7 @@ final class Follow {
             }
             return false;
         }
+        anchorGrip=g;
         if(orient)clear();
         if(base.other>=0){
             int fix=correction(base.other);

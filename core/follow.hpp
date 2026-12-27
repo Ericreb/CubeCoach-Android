@@ -13,6 +13,8 @@ struct Fit {
     // present, is in camera row order. Its position wrt grid is U/R/D/L.
     Grid adjacent;
     int direction=-1;
+    // TL, TR, BR, BL in camera pixel coordinates for each grid.
+    float corners[16]{},tilt=0;
 };
 // Search a pair of regularly spaced perpendicular line families. A failed
 // fit leaves the user's guide in charge rather than extrapolating colors.
