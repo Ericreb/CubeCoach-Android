@@ -33,10 +33,12 @@ final class GuideArrow {
         canvas.scale(side*.001f,side*.001f);
         canvas.rotate(angle);
         if(face==5){
-            // Turning the invisible back layer is easy to confuse with turning
-            // the front. Request a regrip instead, regardless of the suffix.
-            focus(canvas,480,GOLD);
-            badge(canvas,"整颗换面",GOLD,angle);
+            // B is clockwise from behind, counterclockwise in this preview.
+            int base=canvas.save();
+            canvas.scale(reverse?1.22f:-1.22f,1.22f);
+            arc(canvas,t);
+            canvas.restoreToCount(base);
+            badge(canvas,half?"背层 180°":"只转背层",GOLD,angle);
         }else if(face==2){
             focus(canvas,480,MINT);
             int base=canvas.save();
@@ -63,6 +65,15 @@ final class GuideArrow {
             }
         }
         canvas.restoreToCount(save);
+    }
+
+    void edge(Canvas c,float cx,float cy,float side,float roll,int edge){
+        int saved=c.save();
+        c.translate(cx,cy);c.scale(side*.001f,side*.001f);
+        c.rotate(edge*90+(float)Math.toDegrees(roll));
+        stroke(INK,38);c.drawLine(-225,-514,225,-514,pen);
+        stroke(GOLD,19);c.drawLine(-225,-514,225,-514,pen);
+        c.restoreToCount(saved);
     }
 
     private void stroke(int color,float width){

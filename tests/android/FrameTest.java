@@ -78,6 +78,26 @@ public final class FrameTest extends Instrumentation {
             pixels[x+240*y]=0xff000000|rgb;
         }
     }
+    // Inverse pinhole projection. The right neighbor of the rolled orange
+    // face is blue. No solver or tracker state is injected into the Activity.
+    private void drawTilt(){
+        double a=Math.toRadians(27),c=Math.cos(a),s=Math.sin(a),d=2.85;
+        for(int j=0;j<320;j++)for(int i=0;i<240;i++){
+            double u=(j-160)/313.0,v=(i-120)/313.0;
+            double p=(d*c-.5)/(c+s*v),q=(d*s-.5)/(s-c*v);
+            double x=3*(u*p+.5),y=3*(.5-(c*v*p+s*(d-p)));
+            boolean right=x<0||x>=3||y<0||y>=3;
+            if(right){x=3*(u*q+.5);y=3*(.5-s*v*q+c*(d-q));}
+            int ink=0x49352a;
+            if(x>=0&&x<3&&y>=0&&y<3){
+                int k=3*(2-(int)x)+(int)y;
+                int color=PALETTE[cube[(right?45:36)+k]];
+                double r=Math.max(0,Math.abs(x-(int)x-.5)-.37),t=Math.max(0,Math.abs(y-(int)y-.5)-.37);
+                ink=r*r+t*t>.013?0x13161c:right?((color&0xfcfcfc)>>>2)*3:color;
+            }
+            pixels[i+j*240]=ink|0xff000000;
+        }
+    }
     private void show(int f,int quarter,int count)throws Exception{
         draw(f,quarter);
         for(int i=0;i<count;i++){
@@ -134,19 +154,33 @@ public final class FrameTest extends Instrumentation {
         Log.i(TAG,"AUTO "+Arrays.toString(answer[0]));
         if(params.containsKey("field")){
             check(answer[0].length==18&&answer[0][0]==15,"field route");
-            observe(4,2,0,-1,-1);
-            sync(()->{log("ORANGE");check((Integer)get(get(guide,"sight"),"goal")==0,"expected white");});
+            // Orange upright per the original photo. First stable live view
+            // selects the route. Turning the red rear layer cannot change
+            // a single orange-face pixel. A brief right tilt reveals it.
+            observe(4,2,0,12,-1);
+            sync(()->{
+                log("ORANGE");
+                int[] chosen=(int[])get(guide,"path");
+                check(chosen.length==19&&chosen[0]==6&&chosen[1]==3,"no grip-aware route");
+            });
+            turn.invoke(null,3,cube,6);
+            observe(4,2,1,15,-1);
+            sync(()->{log("BACK");check((Integer)get(get(guide,"follow"),"edge")==1,"expected right tilt");});
             show(-1,0,4);
-            sync(()->{log("COVERED");check((Integer)get(get(guide,"sight"),"goal")==0,"target lost");});
-            observe(5,0,0,-1,-1);
-            observe(0,0,0,0,-1);
-            sync(()->log("WHITE"));
-            turn.invoke(null,3,cube,16);
-            observe(0,0,0,2,16);
-            sync(()->log("CORRECT"));
-            turn.invoke(null,3,cube,17);
-            observe(0,0,1,-1,-1);
-            sync(()->{log("NEXT");check(Arrays.equals((byte[])get(guide,"state"),cube),"corrected state");});
+            sync(()->{log("COVERED");check((Integer)get(guide,"shown")==-1,"stale cue");});
+            turn.invoke(null,3,cube,3);
+            show(4,2,7);
+            sync(()->{log("TILT");check((Integer)get(guide,"idx")==1,"blind back count");});
+            drawTilt();
+            boolean[] accepted={false};
+            for(int i=0;i<50&&!accepted[0];i++){
+                long t=SystemClock.elapsedRealtime();
+                sync(()->{frame.invoke(a,pixels,240,320,raw,10);accepted[0]=(Integer)get(guide,"idx")==2;});
+                SystemClock.sleep(Math.max(1,108+t-SystemClock.elapsedRealtime()));
+            }
+            check(accepted[0],"shallow tilt missed");
+            observe(4,2,2,4,-1);
+            sync(()->{log("NEXT");check(Arrays.equals((byte[])get(guide,"state"),cube),"verified state");});
             return;
         }
         if(longer){
@@ -169,7 +203,7 @@ public final class FrameTest extends Instrumentation {
         observe(2,1,0,9,-1);
         sync(()->{log("ROLL");check((Integer)get(guide,"shown")==9,"D arrow after CW grip");});
         SystemClock.sleep(1800);
-        observe(4,0,0,-1,-1);
+        observe(4,0,0,15,-1);
         sync(()->{log("FLIP");check((Integer)get(guide,"idx")==0,"grip counted as a turn");});
         observe(2,0,0,3,-1);
         turn.invoke(null,3,cube,5);observe(2,0,0,4,5);
@@ -183,7 +217,7 @@ public final class FrameTest extends Instrumentation {
                 sync(()->{log("FRONT");check((Integer)get(guide,"shown")==14,"front turn repeated");});
             }
             turn.invoke(null,3,cube,m);
-            observe(f,0,i+1,new int[]{0,12,-1,2,5,-1}[i],-1);
+            observe(f,0,i+1,new int[]{0,12,8,2,5,-1}[i],-1);
             final int step=i+1;
             sync(()->{log("TURN "+step);check((Integer)get(guide,"idx")==step,"failed step "+step);
                 check(Arrays.equals((byte[])get(guide,"state"),cube),"cube mismatch");});

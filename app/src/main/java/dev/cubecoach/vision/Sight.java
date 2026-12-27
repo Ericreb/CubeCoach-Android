@@ -25,6 +25,7 @@ final class Sight {
     private long first,last,ambiguousAt;
     private int votes,ambiguousMask,ambiguousFace=-1;
     private boolean slanted,waiting;
+    boolean settled;
     private int lastCueFace=-1;
 
     Sight(int n,byte[] state,int move){
@@ -54,22 +55,12 @@ final class Sight {
     static Sight start(int n,byte[] cube,int[] path,int index){
         Sight first=new Sight(n,cube,path[index],index+2==path.length?path[index+1]:-1);
         if(n!=3||first.highest<140)return first;
-        int mask=0;
-        for(int f=0;f<6;f++)if(first.score[f]>=140)mask|=1<<f;
-        Sight p=first;
-        for(int j=index+1;j<path.length&&Integer.bitCount(mask)>1&&j<=index+6;j++){
-            p=new Sight(n,p.tracker.after[p.move],path[j],j+2==path.length?path[j+1]:-1);
-            int keep=0;
-            for(int f=0;f<6;f++)if(p.score[f]>=140)keep|=1<<f;
-            if((mask&keep)==0)break;
-            mask&=keep;
-        }
-        int best=-1;
-        for(int f=0;f<6;f++)if((mask&(1<<f))!=0&&first.score[f]>best){
-            first.preferred=f;best=first.score[f];
-        }
+        first.preferred=Comfort.prefer(cube,path,index,first.preferred);
         return first;
     }
+    int fallback(){return preferred;}
+    // A side reading interrupts consecutive front samples, not the pending step.
+    void interrupt(){votes=0;clearTies();tracker.forget();}
     private byte[] face(byte[] s,int f){
         return Arrays.copyOfRange(s,f*n*n,(f+1)*n*n);
     }
@@ -125,6 +116,7 @@ final class Sight {
         }else if(phase==CONFLICT)seek(true,preferred);
     }
     boolean frame(Scan s,int[] pixels,int top,long now){
+        settled=false;
         // Follow changes in classified stickers, not exact RGB values.
         // An intermittent missed grid must not restart a confirmed request.
         boolean skew=s.oblique;
@@ -148,6 +140,7 @@ final class Sight {
         boolean weak=!skew&&!s.solid&&s.weakGrid&&s.evidence<75;
         int millis=s.solid?500:weak?490:skew?330:265;
         if(votes<(weak||s.solid?6:4)||now-first<millis)return false;
+        settled=!skew;
         if(skew&&edge>=0)return pair(sample,second,edge);
         return read(sample,top,skew,now);
     }

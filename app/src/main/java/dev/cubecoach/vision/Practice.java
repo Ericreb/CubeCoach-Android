@@ -36,6 +36,10 @@ final class Practice extends FrameLayout {
     private int shown=-1,mode=SEEK;
     private float roll;
     private Sight sight;
+    private Follow follow;
+    private int[][] routes;
+    private int extra;
+    private static final String[] EDGES={"上面","右侧","下方","左侧"};
     private boolean dialog,closed,failed,compared,comparing;
     private long noticeUntil;
     private String notice="",cameraError;
@@ -86,7 +90,7 @@ final class Practice extends FrameLayout {
         if(saved!=null){
             path=saved.getIntArray("guidePath");idx=saved.getInt("guideIndex");
             initial=saved.getInt("guideGrip",initial);
-            compared=saved.getBoolean("compared");
+            compared=saved.getBoolean("compared");extra=saved.getInt("extra");
         }
         preview(initial<0?8:initial,0);
         if(path==null)solve(-1);
@@ -94,7 +98,7 @@ final class Practice extends FrameLayout {
     }
     void save(Bundle b){
         b.putByteArray("guide",state);b.putIntArray("guidePath",path);b.putInt("guideIndex",idx);
-        b.putInt("guideGrip",grip);b.putBoolean("compared",compared);
+        b.putInt("extra",extra);b.putInt("guideGrip",grip);b.putBoolean("compared",compared);
     }
     private TextView center(LinearLayout parent,String msg,int sp,int color,boolean bold,int height){
         boolean row=parent.getOrientation()==LinearLayout.HORIZONTAL;
@@ -118,7 +122,7 @@ final class Practice extends FrameLayout {
         if(job!=null)job.cancel(true);
         final int ticket=++serial;
         final byte[] input=state.clone();
-        path=null;idx=0;failed=false;compared=false;comparing=false;
+        path=null;idx=0;failed=false;routes=null;follow=null;sight=null;extra=0;compared=false;comparing=false;
         clearReading();preview(grip,0);update();
         job=executor.submit(()->{
             int[] primary=Puzzle.solve(n,input);
@@ -129,10 +133,12 @@ final class Practice extends FrameLayout {
                 comparing=true;update();
             });
             int[] answer=compare?Grip.compare(n,input,primary,bank):primary;
+            int[][] plans=compare?Comfort.starts(input,answer,bank):null;
+            if(Thread.currentThread().isInterrupted())return;
             ui.post(()->{
                 if(closed||ticket!=serial)return;
                 if(answer==null||answer.length>0&&answer[0]<0){failed=true;update();return;}
-                path=answer;
+                path=answer;routes=plans;
                 if(previous>=0)note("已按实物重算  ·  "+previous+" → "+left()+" 步");
                 prepare(compare?bank:null);
             });
@@ -143,7 +149,9 @@ final class Practice extends FrameLayout {
         if(job!=null)job.cancel(true);
         final int ticket=++serial;
         Arrays.fill(choices,null);Arrays.fill(searched,false);
+        if(idx!=0||compared)routes=null;
         sight=left()>0?Sight.start(n,state,path,idx):null;
+        follow=sight==null?null:new Follow(sight);
         clearReading();
         preview(grip,0);update();
         // Compare the six starts just once, while the user is exploring.
@@ -179,7 +187,7 @@ final class Practice extends FrameLayout {
     void leave(){host.endGuide(state,false);}
     private void clearReading(){
         scan.reset();shown=-1;mode=SEEK;other=-1;topCount=0;lastTop=-1;
-        if(sight!=null)sight.resetVotes();
+        if(follow!=null)follow.reset();
     }
     void pause(){
         lens.image=null;clearReading();update();
@@ -205,7 +213,19 @@ final class Practice extends FrameLayout {
         scan.push(pixels,w,h,.5f,.5f,.68f,now);
         int top=n==3&&scan.located&&scan.quality==9?SideHint.above(scan,pixels):-1;
         if(lastTop==top)topCount++;else{topCount=1;lastTop=top;}
-        boolean accepted=sight.frame(scan,pixels,topCount>=4?top:-1,now);
+        // Choose once, from the first reliable live grip. The last scanned
+        // center is often face down by now. Never replan on a later roll.
+        if(routes!=null&&scan.streak>=3&&scan.located&&scan.aligned&&
+                scan.quality==9&&Grip.matches(3,state,scan.cells)!=0){
+            int[] chosen=routes[scan.cells[4]];routes=null;
+            if(chosen!=null&&chosen!=path){
+                extra=chosen.length-path.length;
+                path=chosen;sight=Sight.start(n,state,path,0);
+                follow=new Follow(sight);
+            }
+        }
+        boolean accepted=follow.frame(scan,pixels,topCount>=4?top:-1,now);
+        if(sight.cue>=0||accepted)routes=null;
         if(accepted){
             if(sight.pose>=0)grip=sight.pose;
             advance(false);return;
@@ -218,7 +238,12 @@ final class Practice extends FrameLayout {
             if(other>=0){
                 grip=sight.pose;roll=scan.roll;
                 model.scan(n,sight.tracker.after[other],grip/4,null,grip&3,true,roll);
-            }else preview(sight.pose,scan.roll);
+            }else{
+                grip=sight.pose;
+                roll=scan.located?scan.roll:0;
+                model.scan(n,state,grip/4,null,grip&3,true,roll,
+                    follow.glimpse>=0?follow.glimpse:follow.edge);
+            }
         }
         update();
     }
@@ -228,7 +253,7 @@ final class Practice extends FrameLayout {
     private String motion(int m){
         if(m<0)return "稍停一下";
         int face=m/3;
-        if(face==5)return "翻整颗";
+        if(face==5)return m%3==1?"背层半圈":m%3==0?"背层逆时针":"背层顺时针";
         if(face==2)return m%3==1?"正面半圈":m%3==0?"正面顺时针":"正面逆时针";
         String strip=new String[]{"上排","右列","","下排","左列"}[face];
         if(m%3==1)return strip+"半圈";
@@ -242,17 +267,22 @@ final class Practice extends FrameLayout {
         if(path==null)return failed?"未找到":"计算中";
         if(left()==0)return "完成";
         if(compared)return "自选起手";
-        return n==2||path.length<=8?"最短解":"已找到";
+        return n==2||path.length<=8?"最短解":extra>0?"少换面 +"+extra+"步":"少换面";
     }
     private void update(){
         if(closed)return;
         boolean done=left()==0,ready=shown>=0;
         boolean wrong=other>=0,half=wrong&&next()%3==1&&other/3==next()/3;
         boolean guide=mode==PIVOT||mode==VERIFY||mode==CONFLICT;
+        int edge=follow==null?-1:follow.edge;
+        boolean orient=follow!=null&&follow.orient;
+        boolean tilt=follow!=null&&(orient||follow.checking)&&edge>=0;
+        boolean sideView=follow!=null&&follow.glimpse>=0;
+        String side=edge<0?"":EDGES[edge];
         set(remaining,path==null?"···":left()+" 步");
         set(method,measure());
         set(notation,done?"✓":ready?code(shown):guide?"◎":"—");
-        set(verb,done?"已还原":guide?target():motion(shown));
+        set(verb,done?"已还原":tilt?"稍露"+side:sideView?"转回正面":guide?target():motion(shown));
         notation.setTextColor(guide||wrong?GOLD:MINT);
         String primary,secondary;
         boolean warn=false;
@@ -260,12 +290,22 @@ final class Practice extends FrameLayout {
         else if(failed){primary="没有找到解法";secondary="返回录入，核对六面";warn=true;}
         else if(path==null){primary=comparing?"正在比较六面的起手":"正在计算还原路线";secondary="对准一面，稍等一下";}
         else if(done){primary=path.length==0?"六面已经还原":"六面还原完成";secondary=path.length==0?"无需拧层":"本段完成 "+idx+" 步 · 整颗换面不计步";}
-        else if(wrong&&ready){
+        else if(tilt){
+            warn=true;
+            primary=orient?"先找朝向 · 稍露右侧":"轻倾核对 · 露出"+side;
+            secondary=orient?"先别拧层 · 让两个中心同时入镜":follow.more?"再倾一点，露出整条格缝 · 先别拧":"保留正面，露出相邻面的中心 · 先别拧";
+        }else if(sideView){
+            primary="已看到相邻面 · 转回正面";
+            secondary="先不拧层，等下一支箭头";
+        }else if(wrong&&ready){
             warn=true;
             boolean same=next()/3==other/3;
             primary=(half?"半圈还差 ":same?"调整 · ":"先转回 · ")+motion(shown)+(shown%3==1?" 180°":" 90°");
             secondary=half?"沿箭头再转一次，停稳自动核对":same?
                 "已识别"+turnName(other/3)+Puzzle.action(other)+" · 按箭头修正":"这层与计划不同 · 跟箭头退回";
+        }else if(!ready&&follow!=null&&follow.movement!=Motion.IDLE){
+            primary=follow.movement==Motion.RETURNED?"已转回 · 步数不变":"正在核对动作";
+            secondary="稍停一下，等箭头出现再继续";
         }else if(mode==PIVOT||mode==VERIFY||mode==CONFLICT){
             warn=true;
             boolean check=mode!=PIVOT;
@@ -284,12 +324,20 @@ final class Practice extends FrameLayout {
             primary=motion(shown)+(shown%3==1?"  180°":"  90°");
             secondary=n==3?"转"+turnName(next()/3)+" · 保持这面，停稳自动核对":"跟箭头转一层，停稳后自动核对";
         }
-        if(ready&&SystemClock.elapsedRealtime()<noticeUntil&&!warn)secondary=notice;
+        if(ready&&edge>=0){
+            if(shown/3==5)primary="看屏幕 · "+motion(shown)+(shown%3==1?" 180°":" 90°");
+            secondary="转"+turnName(wrong?other/3:next()/3)+"后稍露"+side+" · 不必换面";
+        }else if(ready&&SystemClock.elapsedRealtime()<noticeUntil&&!warn)secondary=notice;
         set(status,primary);status.setTextColor(warn?GOLD:done?MINT:WHITE);
         set(hint,secondary);
         offer=-1;
         String info="整颗换面不计步  ·  了解计步";
         if(done)info="完成后可返回录入，重新扫描";
+        else if(edge>=0&&n==3&&sight!=null&&!wrong){
+            info=tilt?"看不清时，可把"+target()+"对准镜头":
+                "拧一次就停 · 轻倾露出"+COLORS[Witness.neighbor(grip,edge)/4]+"心";
+            if(tilt&&sight.goal<0)info="轻倾约 25° · 保持两面入镜";
+        }
         else if(wrong)info="纠正动作不另计步 · 可按实物重算";
         else if(guide)info=mode==PIVOT?"等箭头出现再拧  ·  换握不计步":"正在核对  ·  剩余步数暂时不变";
         else if(ready&&idx==0&&!compared){
@@ -338,7 +386,7 @@ final class Practice extends FrameLayout {
     }
     private void explain(){
         if(offer<0){
-            prompt("步数怎样计算？","转一层 90° 或 180° 都算一步。整颗换面只改变箭头和字母，主路线不变。\n\n开头会尝试让眼前这面先转，单独显示找到的路线。约束第一步可能要多走几步。点按可以比较并采用其他起手。\n\n默认路线中，二阶和三阶 8 步以内使用最短解。其余显示已找到的步数，不保证最短。","知道了",null);return;
+            prompt("步数怎样计算？","转一层 90° 或 180° 都算一步。整颗换面只改变箭头和字母，主路线不变。三阶长路线会根据开始握法优先减少换面，最多比候选里最短的多拧两步。\n\n开头会尝试让眼前这面先转，单独显示找到的路线。约束第一步可能要多走几步。点按可以比较并采用其他起手。\n\n默认路线中，二阶和三阶 8 步以内使用最短解。其余显示已找到的步数，不保证最短。","知道了",null);return;
         }
         final int[] plan=choices[offer];
         final int was=left(),f=offer;
@@ -349,7 +397,7 @@ final class Practice extends FrameLayout {
         });
     }
     private void help(){
-        prompt("用后置镜头跟练","把魔方放在手机背面。让一个完整的面大致正对镜头，箭头按屏幕上的握法显示。上方模型表示当前记录，字母按现在的握法标注。\n\nU 上、R 右、F 前、D 下、L 左、B 后。正对所转的面看，′ 表示逆时针，2 表示半圈。\n\n出现箭头再拧一层，停稳等步数减少。若这个角度看不出变化，会先提示换握法。只翻整颗，让指定中心的面完整朝向镜头，不必同时露两面。核对时不要重复拧。\n\n只换握法不消耗步数。点底部说明比较起手。如果偏离一步，跟纠正箭头转回，或按提示重算。连续拧了多步需重新扫描。","继续",null);
+        prompt("用后置镜头跟练","把魔方放在手机背面。让一个完整的面大致正对镜头，箭头按屏幕上的握法显示。上方模型表示当前记录，字母按现在的握法标注。\n\nU 上、R 右、F 前、D 下、L 左、B 后。正对所转的面看，′ 表示逆时针，2 表示半圈。\n\n出现箭头后只转一次。背层 B 的箭头按手机画面显示，方向和从背面看相反。\n\n看到金色边线，就轻轻倾斜整颗，露出标记一侧约 25°。保留原正面和侧面中心，步数减少后摆正。若看不清，也可让提示的中心面朝镜头。核对时不要重复拧。\n\n只换握法不消耗步数。点底部说明比较起手。如果偏离一步，跟纠正箭头转回，或按提示重算。连续拧了多步需重新扫描。","继续",null);
     }
 
     private final class Lens extends View {
@@ -395,10 +443,12 @@ final class Practice extends FrameLayout {
             c.drawBitmap(image,null,bounds,pen);
             vignette(c,w,h);
             if(left()==0){c.drawColor(0x46071826);return;}
-            if(left()<0||dialog||scan.oblique)return;
+            if(left()<0||dialog||scan.oblique||follow!=null&&follow.glimpse>=0)return;
             float side=scan.located?scan.side:Math.min(iw*.68f,.72f*(w-gap)/scale);
             float cx=scan.located?scan.x+side*.5f:iw*.5f,cy=scan.located?scan.y+side*.5f:ih*.5f;
             cx=cx*scale+x;cy=cy*scale+y;side*=scale;
+            if(follow!=null&&follow.edge>=0)
+                arrow.edge(c,cx,cy,side,scan.roll,follow.edge);
             if(shown>=0){
                 arrow.draw(c,cx,cy,side,scan.roll,n,shown,(SystemClock.uptimeMillis()%1200)/1200f);
                 postInvalidateDelayed(35);

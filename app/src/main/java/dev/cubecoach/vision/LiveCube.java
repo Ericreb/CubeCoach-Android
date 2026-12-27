@@ -29,6 +29,7 @@ final class LiveCube extends View {
     private final boolean[] placeholder=new boolean[6];
     private final Tile[] tiles=new Tile[54];
     private int n,face=-1,turns,index=-1,dir;
+    private int viewing=-1;
     private float roll,cx,cy,scale,progress,lift;
     private long orbitStart=-1,twistStart;
     private boolean stored,hasLive,released,frontVisible;
@@ -71,10 +72,14 @@ final class LiveCube extends View {
     }
     /** turns is the quarter-turn count from canonical sticker order to image order. */
     void scan(int order,byte[] state,int f,byte[] live,int quarterTurns,boolean saved,float radians){
+        scan(order,state,f,live,quarterTurns,saved,radians,-1);
+    }
+    void scan(int order,byte[] state,int f,byte[] live,int quarterTurns,boolean saved,float radians,int edge){
         if((order!=2&&order!=3)||f<0||f>=6||state==null||state.length<6*order*order)return;
         quarterTurns&=3;
         boolean fresh=n!=order||index>=0||released;
-        boolean change=fresh||face!=f||turns!=quarterTurns;
+        boolean change=fresh||face!=f||turns!=quarterTurns||viewing!=edge;
+        viewing=edge;
         boolean showing=!saved&&live!=null&&live.length>=order*order;
         boolean describe=change||saved!=stored||showing!=hasLive;
         if(!describe&&Math.abs(radians-roll)<.003f
@@ -82,7 +87,9 @@ final class LiveCube extends View {
         index=-1;dir=0;face=f;turns=quarterTurns;stored=saved;hasLive=showing;roll=radians;
         load(order,state);
         if(showing)System.arraycopy(live,0,preview,0,n*n);
-        faceBasis(f,turns,roll,true,target);
+        faceBasis(f,turns,roll,edge<0,target);
+        if(edge>=0)tilt(target,edge==1?.57f:edge==3?-.57f:.18f,
+            edge==0?.54f:edge==2?-.54f:.19f);
         pose(change,fresh);
         if(describe)
             setContentDescription(accessDescription(saved,showing));

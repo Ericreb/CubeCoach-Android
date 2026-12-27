@@ -37,7 +37,7 @@ final class LiveGeometry {
         }
         tilt(m,(float)(Math.PI/4),(float)Math.asin(1/Math.sqrt(3)));
     }
-    private static void tilt(float[] m,float yaw,float pitch){
+    static void tilt(float[] m,float yaw,float pitch){
         float c=(float)Math.cos(yaw),s=(float)Math.sin(yaw);
         float cb=(float)Math.cos(pitch),sb=(float)Math.sin(pitch);
         for(int k=0;k<3;k++){
