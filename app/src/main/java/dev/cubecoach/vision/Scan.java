@@ -7,15 +7,18 @@ final class Scan {
     static final byte[] COLOR={-1,0,3,1,4,2,5};
     static final int[] ORDER={2,1,5,4,0,3};
     final int n;
-    final int[] measurements=new int[30],lastRGB=new int[9];
+    final int[] measurements=new int[35],lastRGB=new int[9];
     final byte[] cells;
     int x,y,side,w,h,seen,streak,quality;
-    boolean aligned,stable,ready,solid;
+    boolean aligned,stable,ready,solid,follow,located,weakGrid,nearSolid;
+    float roll;
+    int evidence;
+    long elapsed;
     private long since,previous;
     Scan(int order){n=order;cells=new byte[n*n];reset();}
     void reset(){
         Arrays.fill(cells,(byte)-1);streak=seen=quality=0;
-        since=previous=0;aligned=stable=ready=solid=false;
+        elapsed=since=previous=0;aligned=stable=ready=solid=located=weakGrid=nearSolid=false;roll=0;evidence=0;
     }
     int target(int requested){return n==3 && cells[4]>=0?cells[4]:requested;}
     void push(int[] pixels,int width,int height,float cx,float cy,float fraction,long time){
@@ -23,7 +26,14 @@ final class Scan {
         side=Math.round(Math.min(w,h)*fraction);
         x=Math.max(0,Math.min(w-side,Math.round(cx*w-side*.5f)));
         y=Math.max(0,Math.min(h-side,Math.round(cy*h-side*.5f)));
-        Engine.sample(pixels,w,h,n,x,y,side,measurements);
+        if(follow){
+            Engine.follow(pixels,w,h,n,x,y,side,measurements);
+            x=measurements[30];y=measurements[31];side=measurements[32];
+            roll=measurements[33]/10000f;evidence=measurements[34];located=evidence>0;
+        }else{
+            roll=0;evidence=0;located=false;
+            Engine.sample(pixels,w,h,n,x,y,side,measurements);
+        }
         int mask=0;
         boolean same=streak>0 && time-previous<550;
         seen=0;
@@ -42,8 +52,20 @@ final class Scan {
         if(quality!=cells.length){streak=0;since=time;}
         else if(!same){streak=1;since=time;}
         else if(streak<10000)streak++;
+        // Glare or the background may create one odd cell in a solid face.
+        // For 3x3 keep these readings visible, but require confirmation.
+        nearSolid=false;
+        if(n==3&&!solid&&seen==9&&Integer.bitCount(mask)==2){
+            int equal=0;
+            for(byte color:cells)if(color==cells[0])equal++;
+            nearSolid=equal==1||equal==8;
+        }
+        int seams=measurements[28]+measurements[29];
+        weakGrid=follow&&seams<2*n*(n-1)-(located&&evidence>80?2:1);
         stable=streak>=4&&time-since>=170;
-        ready=stable&&streak>=8&&time-since>=950&&aligned&&!solid;
+        elapsed=time-since;
+        ready=stable&&streak>=6&&elapsed>=(located?510:900)&&aligned&&!solid
+                &&!weakGrid&&!nearSolid;
         previous=time;
     }
     boolean filled(byte[] state,int f){

@@ -1,204 +1,243 @@
 package dev.cubecoach.vision;
 
-import android.app.AlertDialog;
-import android.graphics.Canvas;
-import android.graphics.Paint;
+import android.app.Dialog;
+import android.content.res.Configuration;
+import android.graphics.Color;
 import android.graphics.Typeface;
+import android.graphics.drawable.ColorDrawable;
 import android.view.Gravity;
-import android.view.View;
+import android.view.Window;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
-/** Diagnosis is read-only until the user explicitly chooses a virtual correction. */
+/** One corner at a time. A color conflict never gets a twist animation. */
 final class CornerDoctor {
     interface Result { void apply(byte[] corrected); }
+    interface Review { void open(int face, int pos); }
+
+    private static final int AMBER=0xffffcb78;
+    // LiveCube presents FACES[c][0] on top, [1] on the right, [2] at front.
+    private static final int[] SLOT={0,2,1};
+    private static final String[] SIDE={"上","前","右"};
     private final Ui host;
     private final CornerMath report;
+    private final Result result;
+    private final Review review;
+    private final Dialog dialog;
     private final LinearLayout body;
-    private final TextView[] choices = new TextView[8];
-    private LinearLayout example;
-    private CornerMath.Option selection;
+    private final int[] conflicts=new int[8];
+    private final boolean twist,wide;
+    private int total,index;
+    private TextView page,instruction,reason,holding;
+    private LinearLayout cells;
+    private LiveCube cube;
 
-    static void show(Ui host, int n, byte[] state, Result callback) {
-        if ((n != 2 && n != 3) || state == null || state.length != 6*n*n) {
-            host.say("请先录入六面颜色。");
-            return;
+    static void show(Ui host,int n,byte[] state,Result callback){
+        show(host,n,state,callback,null);
+    }
+    static void show(Ui host,int n,byte[] state,Result callback,Review review){
+        if((n!=2&&n!=3)||state==null||state.length!=6*n*n){
+            host.say("请先录入六面颜色。");return;
         }
-        new CornerDoctor(host, new CornerMath(n,state)).open(callback);
+        new CornerDoctor(host,new CornerMath(n,state),callback,review).open();
     }
 
-    private CornerDoctor(Ui host, CornerMath report) {
-        this.host = host;
-        this.report = report;
-        body = host.box(false);
-        body.setBackgroundColor(Ui.PANEL);
-        body.setPadding(host.dp(15),host.dp(15),host.dp(15),host.dp(14));
-    }
-
-    private TextView paragraph(LinearLayout box, String message, int size, int color,
-                               boolean bold, int space) {
-        TextView t = host.add(box,new TextView(host),-1,-2,0,space);
-        t.setText(message);
-        t.setTextColor(color);
-        t.setTextSize(size);
-        t.setLineSpacing(host.dp(1),1);
-        if (bold) t.setTypeface(Typeface.DEFAULT_BOLD);
-        return t;
-    }
-
-    private void open(Result callback) {
-        ScrollView scroll = new ScrollView(host);
+    private CornerDoctor(Ui host,CornerMath report,Result result,Review review){
+        this.host=host;this.report=report;this.result=result;this.review=review;
+        twist=!report.options.isEmpty();
+        // Start with the easiest issues to see, especially two identical stickers.
+        if(twist)total=report.options.size();
+        else for(CornerMath.Status kind:new CornerMath.Status[]{
+                CornerMath.Status.REPEATED_COLOR,CornerMath.Status.OPPOSITE,
+                CornerMath.Status.MIRRORED,CornerMath.Status.DUPLICATE}){
+            for(int i=0;i<8;i++)if(report.status[i]==kind)conflicts[total++]=i;
+        }
+        Configuration cfg=host.getResources().getConfiguration();
+        wide=cfg.screenWidthDp>=580&&cfg.screenHeightDp<510;
+        dialog=new Dialog(host,android.R.style.Theme_Material_Dialog_NoActionBar);
+        ScrollView scroll=new ScrollView(host);
+        body=host.box(false);
+        int pad=host.dp(wide?12:16);
+        body.setPadding(pad,host.dp(12),pad,pad);
+        body.setBackground(host.shape(Ui.PANEL,20));
         scroll.addView(body);
-        AlertDialog.Builder dialog = new AlertDialog.Builder(host).setView(scroll);
-        if (report.options.isEmpty()) {
-            summary();
-            dialog.setPositiveButton("返回录入",null);
-        } else {
-            alternatives();
-            dialog.setNegativeButton("返回复核",null);
-            dialog.setPositiveButton("预览此方案",
-                    (d,which) -> callback.apply(selection.corrected.clone()));
-        }
+        dialog.setContentView(scroll);
+        dialog.setOnDismissListener(d->{if(cube!=null)cube.release();});
+        dialog.setCanceledOnTouchOutside(true);
+    }
+
+    private void open(){
+        if(report.error==1||total==0)summary();
+        else focus();
+        Window window=dialog.getWindow();
+        window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+        int width=host.getResources().getConfiguration().screenWidthDp;
+        int max=wide&&cube!=null?720:420;
+        window.setLayout(host.dp(Math.min(max,width-22)),-2);
         dialog.show();
     }
 
-    private void summary() {
-        int err = report.error;
-        String heading, reason;
-        if (err == 0) {
-            heading = "八角检查通过";
-            reason = "角块组合和扭转总量都符合规则。录入的六面可以正常还原。";
-        } else if (err == 5) {
-            heading = "只修正一角仍无法还原";
-            reason = "扭转总量异常，尝试八角的两种方向后仍有其他问题。"
-                    + (report.followingError == 0 ? "请复核六面录入。" : Puzzle.error(report.followingError));
-        } else if (err == 4) {
-            heading = "角块组合异常";
-            reason = "请复核下方标出的角，尤其是顶面和底面的录入方向。单独转动一个角无法修正这些组合。";
-        } else {
-            heading = err >= 6 && err <= 8 ? "八角通过，棱块需复核" : "八角检查";
-            reason = Puzzle.error(err);
-        }
-        paragraph(body,heading,20,Ui.WHITE,true,0);
-        paragraph(body,reason,14,Ui.WHITE,false,6);
-        paragraph(body,"颜色依次对应左侧的三个面。每行只检查该角的配色。",13,Ui.MUTED,false,12);
-        int[] order = {1,0,2,3,5,4,6,7};
-        for (int c : order) {
-            boolean ok = report.status[c] == CornerMath.Status.OK;
-            LinearLayout row = host.add(body,host.box(true),-1,38,0,4);
-            row.setBackground(host.shape(ok ? Ui.SOFT : 0xff532d33,10));
-            row.setPadding(host.dp(8),0,host.dp(8),0);
-            host.add(row,host.label(CornerMath.NAME[c],14,Ui.WHITE,true),0,-1,1,0);
-            StringBuilder colors = new StringBuilder();
-            for (int j = 0; j < 3; j++) {
-                String side = CornerMath.NAME[c].substring(j,j+1);
-                for (int k = 0; k < 3; k++) if (Puzzle.LABEL[CornerMath.FACES[c][k]].equals(side)) {
-                    int v = report.state[report.cells[c][k]];
-                    if (j != 0) colors.append(" · ");
-                    colors.append(v >= 0 && v < 6 ? Puzzle.COLORS[v] : "？");
-                }
+    private TextView paragraph(LinearLayout box,String text,int size,int color,boolean bold,int gap){
+        TextView p=host.add(box,new TextView(host),-1,-2,0,gap);
+        p.setTextSize(size);p.setTextColor(color);p.setText(text);
+        p.setLineSpacing(host.dp(1),1);
+        if(bold)p.setTypeface(Typeface.DEFAULT_BOLD);
+        return p;
+    }
+
+    private void jump(int absolute){
+        dialog.dismiss();
+        int area=report.n*report.n;
+        if(review!=null)review.open(absolute/area,absolute%area);
+    }
+
+    private void summary(){
+        int err=report.error,missing=-1;
+        String title,detail;
+        if(err==0){
+            title="八角检查通过";
+            detail=Puzzle.complete(report.n,report.state)?"六面已经还原。":
+                "录入的八个角都符合规则。返回后点「校验并求解」即可查看还原步骤。";
+        }else if(err==1){
+            int left=0;
+            for(int i=0;i<report.state.length;i++)if(report.state[i]<0||report.state[i]>=6){
+                if(missing<0)missing=i;
+                left++;
             }
-            TextView palette = host.add(row,host.label(colors.toString(),14,Ui.WHITE,false),0,-1,1.55f,2);
-            palette.setGravity(Gravity.CENTER);
-            TextView status = host.add(row,host.label(statusText(report.status[c]),13,
-                    ok ? Ui.MINT : 0xffffc3b6,true),0,-1,1.22f,3);
-            status.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);
-        }
-    }
-
-    private static String statusText(CornerMath.Status status) {
-        switch (status) {
-            case OK: return "正常";
-            case INCOMPLETE: return "未填完";
-            case REPEATED_COLOR: return "同色重复";
-            case OPPOSITE: return "含相对色";
-            case MIRRORED: return "顺序镜像";
-            default: return "角块重复";
-        }
-    }
-
-    private void alternatives() {
-        paragraph(body,"角块扭转异常",20,Ui.WHITE,true,0);
-        paragraph(body,"八角配色都成立，但扭转总量异常。先核对录入。若只拧过一个角，下列 "
-                + report.options.size() + " 种修正都能让魔方可解。仅凭当前局面无法确定原来拧了哪一角。",14,Ui.WHITE,false,6);
-        paragraph(body,"按录入方向选一个角，查看修正方法",13,Ui.MUTED,false,12);
-        int[] order = {1,0,2,3,5,4,6,7};
-        LinearLayout row = null;
-        for (int j = 0; j < order.length; j++) {
-            if (j%4 == 0) row = host.add(body,host.box(true),-1,42,0,5);
-            int c = order[j];
-            for (CornerMath.Option o : report.options) if (o.corner == c) {
-                choices[c] = host.item(row,CornerMath.NAME[c],14,() -> select(o),j%4 == 0 ? 0 : 4);
+            title="还有 "+left+" 格待录入";
+            detail="先补齐六面的颜色，再检查角块。";
+        }else if(err==5){
+            title="仅扭转一个角无法还原";
+            detail="还需核对其他色块，先不要动实物。"+
+                (report.followingError==0?"请复核六面颜色和朝向。":Puzzle.error(report.followingError));
+        }else if(err==2){
+            title="颜色数量不符";
+            int[] counts=new int[6];
+            for(byte value:report.state)if(value>=0&&value<6)counts[value]++;
+            int target=report.n*report.n;
+            StringBuilder msg=new StringBuilder("每种颜色应有 "+target+" 格。请复核");
+            for(int i=0,j=0;i<6;i++)if(counts[i]!=target){
+                if(j++!=0)msg.append("、");
+                msg.append(Puzzle.COLORS[i]).append("色 ").append(counts[i]).append(" 格");
             }
+            detail=msg.append("。").toString();
+        }else{
+            title=err>=6&&err<=8?"角块正常，请核对棱块":"请核对六面录入";
+            detail=Puzzle.error(err);
         }
-        example = host.add(body,host.box(false),-1,-2,0,13);
-        select(report.options.get(0));
-        paragraph(body,"预览只会调整录入的三个色块。请先确认实物朝向，切勿硬拧角块。",13,Ui.MUTED,false,11);
+        paragraph(body,title,19,err==0?Ui.MINT:AMBER,true,3);
+        paragraph(body,detail,14,Ui.WHITE,false,10);
+        LinearLayout row=host.add(body,host.box(true),-1,44,0,15);
+        TextView close=host.item(row,"返回录入",14,dialog::dismiss,0);
+        if(missing>=0&&review!=null){
+            final int pos=missing;
+            host.selected(host.item(row,"去补色",14,()->jump(pos),6),true);
+        }else host.selected(close,true);
     }
 
-    private void select(CornerMath.Option option) {
-        selection = option;
-        int c = option.corner;
-        for (int i = 0; i < 8; i++) if (choices[i] != null) {
-            host.selected(choices[i],i == c);
-            choices[i].setSelected(i == c);
+    private void focus(){
+        LinearLayout head=host.add(body,host.box(true),-1,36,0,0);
+        host.add(head,host.label(twist?"单角修正演示":"核对亮起的角",19,Ui.WHITE,true),0,35,1,0);
+        page=host.add(head,host.label("",13,twist?Ui.MINT:AMBER,true),72,32,0,3);
+        page.setGravity(Gravity.CENTER);
+        host.add(head,host.action("返回",13,dialog::dismiss),49,34,0,5);
+        LinearLayout main=host.add(body,host.box(wide),-1,-2,0,9);
+        LinearLayout visual=host.add(main,host.box(false),wide?0:-1,-2,wide?1:0,0);
+        visual.setBackground(host.shape(Ui.BG,15));
+        int screenH=host.getResources().getConfiguration().screenHeightDp;
+        int height=wide?Math.max(145,Math.min(216,screenH-155)):
+            Math.max(160,Math.min(260,screenH-400));
+        cube=host.add(visual,new LiveCube(host),-1,height,0,0);
+        holding=host.add(visual,host.label("",14,Ui.WHITE,true),-1,33,0,0);
+        holding.setGravity(Gravity.CENTER);
+        holding.setPadding(host.dp(6),0,host.dp(6),host.dp(4));
+        LinearLayout controls=host.add(main,host.box(false),wide?0:-1,-2,wide?1.18f:0,wide?12:0);
+        instruction=paragraph(controls,"",16,twist?Ui.MINT:AMBER,true,wide?0:10);
+        reason=paragraph(controls,"",13,Ui.WHITE,false,4);
+        cells=host.add(controls,host.box(true),-1,62,0,10);
+        if(twist){
+            paragraph(controls,"仅模拟一个可行方案，无法断定原来扭了哪个角。请勿硬拧实物。",12,Ui.MUTED,false,8);
+            cube.setOnClickListener(v->cube.replay());
+        }else{
+            paragraph(controls,review==null?"返回录入页核对这三个格子。":"点上方任一色块，回到对应格子核对或重扫。",13,Ui.MUTED,false,7);
         }
-        example.removeAllViews();
-        String angle = option.clockwise ? "顺时针" : "逆时针";
-        paragraph(example,CornerMath.NAME[c]+"角  ·  "+angle+" 120°",17,Ui.MINT,true,0);
-        if (option.solved)
-            paragraph(example,"此方案能直接还原六面，建议先复核这个角。",13,Ui.MINT,false,3);
-        paragraph(example,"从角尖看向魔方中心。下图圈出当前三格，箭头指向每种颜色要移到的面。",13,Ui.WHITE,false,4);
-        LinearLayout group = host.add(example,host.box(true),-1,-2,0,6);
-        for (int i = 0; i < 3; i++) {
-            int slot = option.clockwise ? i : (3-i)%3;
-            int f = CornerMath.FACES[c][slot];
-            int to = CornerMath.FACES[c][option.destination(slot)];
-            int pos = report.cells[c][slot];
-            String top = f == 0 ? "后" : f == 3 ? "前" : "上";
-            LinearLayout column = host.add(group,host.box(false),0,-2,1,i == 0 ? 0 : 5);
-            TextView label = host.add(column,host.label(Puzzle.LABEL[f]+"面 · "+top+"朝上",12,Ui.MUTED,false),-1,22,0,0);
-            label.setGravity(Gravity.CENTER);
-            host.add(column,new Face(host,report,f,pos),-1,70,0,2);
-            String move = Puzzle.COLORS[report.state[pos]]+" → "+Puzzle.LABEL[to]+"面";
-            TextView caption = host.add(column,host.label(move,14,Ui.WHITE,true),-1,24,0,1);
-            caption.setGravity(Gravity.CENTER);
+        LinearLayout actions=host.add(controls,host.box(true),-1,44,0,10);
+        if(twist){
+            if(total>1)host.item(actions,"换个角",14,()->select(index+1),0);
+            host.item(actions,"再看一次",14,cube::replay,total>1?6:0);
+            TextView preview=host.add(actions,host.action("预览修正",14,()->{
+                byte[] corrected=report.options.get(index).corrected.clone();
+                dialog.dismiss();result.apply(corrected);
+            }),0,-1,1.25f,6);
+            host.selected(preview,true);
+        }else if(total>1){
+            host.item(actions,"上一处",14,()->select(index-1),0);
+            host.selected(host.item(actions,"下一处",14,()->select(index+1),7),true);
+        }else{
+            host.selected(host.item(actions,"返回核对",14,dialog::dismiss,0),true);
         }
+        select(0);
     }
 
-    private static final class Face extends View {
-        final CornerMath report;
-        final int face, selected;
-        final Paint ink = new Paint(Paint.ANTI_ALIAS_FLAG);
-        Face(Ui host, CornerMath report, int f, int index) {
-            super(host);
-            this.report = report;
-            face = f;
-            selected = index;
-            int offset = index % (report.n*report.n);
-            setContentDescription(Puzzle.LABEL[f]+"面第"+(offset/report.n+1)+"行第"+(offset%report.n+1)+"列");
-        }
-        @Override protected void onDraw(Canvas canvas) {
-            int n = report.n;
-            float side = Math.min(getWidth(),getHeight());
-            float u = side/n, l = (getWidth()-side)/2, t = (getHeight()-side)/2;
-            for (int i = 0; i < n*n; i++) {
-                float x = l + (i%n + .5f)*u, y = t + (i/n + .5f)*u;
-                int p = face*n*n+i;
-                ink.setColor(Puzzle.INK[report.state[p]]);
-                if (p != selected) ink.setAlpha(145);
-                float h = .45f*u;
-                ink.setStyle(Paint.Style.FILL);
-                canvas.drawRoundRect(x-h,y-h,x+h,y+h,.11f*u,.11f*u,ink);
-                if (p == selected) {
-                    ink.setStyle(Paint.Style.STROKE);
-                    ink.setColor(Ui.BG); ink.setStrokeWidth(.16f*u);
-                    canvas.drawCircle(x,y,.26f*u,ink);
-                    ink.setColor(Ui.WHITE); ink.setStrokeWidth(.065f*u);
-                    canvas.drawCircle(x,y,.26f*u,ink);
-                }
+    private void select(int cursor){
+        index=(cursor+total)%total;
+        CornerMath.Option option=twist?report.options.get(index):null;
+        int c=twist?option.corner:conflicts[index];
+        int[] faces=CornerMath.FACES[c];
+        page.setText((twist?"方案 ":"待查 ")+(index+1)+" / "+total);
+        holding.setText(report.n==3?Puzzle.COLORS[faces[0]]+"心朝上    "+Puzzle.COLORS[faces[2]]+
+            "心朝前    "+Puzzle.COLORS[faces[1]]+"心朝右":"对照没亮起的格子，按图摆放魔方");
+        if(twist){
+            String direction=option.clockwise?"顺时针":"逆时针";
+            instruction.setText("从亮角朝中心看，"+direction+" 120°");
+            reason.setText(option.solved?"这个角转完，六面就能直接复原。":"看亮角三格的变化。下方显示转动前后的颜色。");
+        }else describeConflict(c);
+        cells.removeAllViews();
+        for(int i=0;i<3;i++){
+            final int absolute=report.cells[c][SLOT[i]];
+            int before=report.state[absolute];
+            LinearLayout column=host.add(cells,host.box(false),0,-1,1,i==0?0:6);
+            TextView name=host.add(column,host.label(SIDE[i]+"面",12,Ui.MUTED,false),-1,19,0,0);
+            name.setGravity(Gravity.CENTER);
+            if(twist){
+                LinearLayout move=host.add(column,host.box(true),-1,39,0,3);
+                swatch(move,before);
+                TextView arrow=host.add(move,host.label("→",14,Ui.MUTED,true),16,-1,0,0);
+                arrow.setGravity(Gravity.CENTER);
+                swatch(move,option.corrected[absolute]);
+            }else{
+                TextView b=host.add(column,host.action(Puzzle.COLORS[before],15,()->jump(absolute)),-1,40,0,3);
+                host.style(b,Puzzle.INK[before],Ui.BG);
+                b.setContentDescription("核对图中"+SIDE[i]+"面的"+Puzzle.COLORS[before]+"色格");
+                if(review==null)b.setClickable(false);
             }
         }
+        cube.corner(report.n,report.state,c,twist?(option.clockwise?1:-1):0);
+    }
+
+    private void swatch(LinearLayout row,int color){
+        TextView t=host.add(row,host.label(Puzzle.COLORS[color],14,Ui.BG,true),0,-1,1,0);
+        host.style(t,Puzzle.INK[color],Ui.BG);
+        t.setGravity(Gravity.CENTER);
+    }
+
+    private void describeConflict(int c){
+        int[] p=report.cells[c];
+        int a=report.state[p[0]],b=report.state[p[1]],d=report.state[p[2]];
+        String why;
+        switch(report.status[c]){
+            case REPEATED_COLOR:
+                why="同一个角里出现了两格"+Puzzle.COLORS[a==b||a==d?a:b]+"色";break;
+            case OPPOSITE:
+                int x=a%3==b%3||a%3==d%3?a:b,y=x%3==d%3?d:b;
+                why=Puzzle.COLORS[x]+"色和"+Puzzle.COLORS[y]+"色不能在同一个角";break;
+            case MIRRORED:
+                why="这三种颜色在角上的顺序反了";break;
+            default:
+                why="这个角的配色在别处也出现了";
+        }
+        instruction.setText(why);
+        reason.setText("扭角无法修正这种组合。先检查颜色和拍摄朝向。");
     }
 }

@@ -1,0 +1,13 @@
+#pragma once
+#include "guided.hpp"
+namespace cube {
+struct Fit {
+    int x=0, y=0, side=0;  // unrotated guide, rotated around its center
+    float angle=0;
+    int evidence=0;
+    Grid grid;
+};
+// Search a pair of regularly spaced perpendicular line families. A failed
+// fit leaves the user's guide in charge rather than extrapolating colors.
+Fit follow(const uint32_t* p,int w,int h,int n,int x,int y,int side);
+}

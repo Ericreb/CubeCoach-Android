@@ -67,6 +67,12 @@ public final class ScanCheck {
                 for(int m:answer){check(m>=0);Puzzle.turn(n,typed,m);}
                 check(Puzzle.complete(n,typed));
             }
+            if(n==3){
+                Scan near=new Scan(3);
+                int[] glare=make(new byte[]{1,1,1,1,1,1,0,1,1},n,240,320,new Random(10));
+                feed(near,glare,240,320);
+                check(near.nearSolid&&!near.ready);
+            }
             int[] flat=new int[76800];Arrays.fill(flat,0xffd81712);
             Scan a=new Scan(n);feed(a,flat,240,320);
             check(a.solid&&!a.ready&&a.stable);
