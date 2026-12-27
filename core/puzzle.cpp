@@ -205,7 +205,7 @@ struct Common {
 struct Tables {
     int group[4096]{},masks[495]{};
     Trans flip,slice,ep,sp;
-    Depth twistSet,flipSet,cornerSet,edgeSet;
+    Depth twistSet,flipSet,cornerSet,edgeSet,cornerAny;
     int middle(const Pieces& p) const{
         int mask=0;for(int i=0;i<12;i++)if(p.ep[i]>=8)mask|=1<<i;
         return group[mask];
@@ -223,6 +223,7 @@ struct Tables {
                        [](const Pieces& p){return rankPerm(p.ep,8);});
         sp=transitions(24,10,com.mv,[](Pieces& p,int i){perm(i,p.ep+8,4,8);},
                        [](const Pieces& p){return rankPerm(p.ep+8,4);});
+        cornerAny=distances(com.cp,{},18,18);
         Trans cp2(40320*10);
         for(int i=0;i<40320;i++)for(int j=0;j<10;j++)cp2[i*10+j]=com.cp[i*18+subgroup[j]];
         twistSet=distances(com.tw,slice,18,18);flipSet=distances(flip,slice,18,18);
@@ -242,18 +243,83 @@ struct Solver {
         }
         return false;
     }
-    bool first(int tw,int fl,int sl,int depth,int level,int prev){
-        if(t->twistSet[tw*495+sl]>depth||t->flipSet[fl*495+sl]>depth)return false;
-        if(!depth)return !tw&&!fl&&!sl;
+    // Exact short searches are unrestricted by the two-phase boundary.
+    // Lower bounds use all 18 moves. If the projections match the goal,
+    // replay the candidate to check the remaining edge permutation, too.
+    bool direct(const Pieces& start,int cp,int tw,int fl,int sl,int depth,int level,int prev){
+        if(t->cornerAny[cp]>depth||t->twistSet[tw*495+sl]>depth||t->flipSet[fl*495+sl]>depth)return false;
+        if(!depth){
+            Pieces end=start;
+            for(int i=0;i<level;i++)end=end.move(c.mv[moves[i]]);
+            for(int i=0;i<12;i++)if(end.ep[i]!=i)return false;
+            return true;
+        }
         for(int m=0;m<18;m++)if(!skip(prev,m/3)){
             moves[level]=m;
-            if(first(c.tw[tw*18+m],t->flip[fl*18+m],t->slice[sl*18+m],depth-1,level+1,m/3))return true;
+            if(direct(start,c.cp[cp*18+m],c.tw[tw*18+m],t->flip[fl*18+m],t->slice[sl*18+m],depth-1,level+1,m/3))return true;
+        }
+        return false;
+    }
+    // The optional search tries many entries to the second phase. Limit
+    // its work by expanded nodes, not by the phone's speed or frame rate.
+    static constexpr int exactDepth=8,trialDepth=11;
+    int remaining=60000;
+    bool fallback=false;
+    int firstLimit=-1;
+    Path best{};
+
+    void finish(const Pieces& start,int level){
+        Pieces p=start;
+        for(int i=0;i<level;i++)p=p.move(c.mv[moves[i]]);
+        int cp=rankPerm(p.cp,8),ep=rankPerm(p.ep,8),sp=rankPerm(p.ep+8,4);
+        int last=fallback?18:trialDepth;
+        // Equal raw lengths can improve by a move at the phase boundary.
+        if(!best.empty())last=std::min(last,int(best.size())-level);
+        for(int d=std::max(t->cornerSet[cp*24+sp],t->edgeSet[ep*24+sp]);d<=last;d++){
+            if(second(cp,ep,sp,d,level,-1)){
+                Path candidate(moves,moves+level+d);
+                // Entry is a lateral quarter-turn. The only same-face
+                // continuation in phase two is a half-turn.
+                if(level && d && candidate[level-1]/3==candidate[level]/3){
+                    candidate[level-1]=undo(candidate[level-1]);
+                    candidate.erase(candidate.begin()+level);
+                }
+                if(best.empty()||candidate.size()<best.size())best=std::move(candidate);
+                break;
+            }
+            if(!fallback&&!remaining)return;
+        }
+        // Record only a fully explored first entry. If the budget expires
+        // here no other entry can be visited before the fallback.
+        if(firstLimit<0)firstLimit=level+last;
+    }
+    // True means stop the outer search (budget, exact result or fallback).
+    bool first(const Pieces& start,int tw,int fl,int sl,int depth,int level,int prev){
+        if(t->twistSet[tw*495+sl]>depth||t->flipSet[fl*495+sl]>depth)return false;
+        if(!depth){
+            finish(start,level);
+            return fallback||!remaining||best.size()==exactDepth+1;
+        }
+        if(!fallback){
+            if(!remaining)return true;
+            --remaining;
+        }
+        for(int m=0;m<18;m++)if(!skip(prev,m/3)){
+            // The other last moves preserve phase-two membership, so the
+            // same boundary would already have been reached one ply earlier.
+            if(depth==1&&(m/3%3==0||m%3==1))continue;
+            moves[level]=m;
+            if(first(start,c.tw[tw*18+m],t->flip[fl*18+m],t->slice[sl*18+m],depth-1,level+1,m/3))return true;
         }
         return false;
     }
     bool second(int cp,int ep,int sp,int depth,int level,int prev){
         if(t->cornerSet[cp*24+sp]>depth||t->edgeSet[ep*24+sp]>depth)return false;
         if(!depth)return !cp&&!ep&&!sp;
+        if(!fallback){
+            if(!remaining)return false;
+            --remaining;
+        }
         for(int j=0;j<10;j++){
             int m=subgroup[j];
             if(skip(prev,m/3))continue;
@@ -268,13 +334,21 @@ struct Solver {
             for(int d=0;d<=11;d++)if(small(rankPerm(p.cp,8),tw,d,0,-1))return d;
             return -1;
         }
-        int phase=0;
-        while(phase<=12 && !first(tw,orient(p.eo,12,2),t->middle(p),phase,0,-1))++phase;
-        if(phase>12)return -1;
-        for(int i=0;i<phase;i++)p=p.move(c.mv[moves[i]]);
-        for(int d=0;d<=18;d++)
-            if(second(rankPerm(p.cp,8),rankPerm(p.ep,8),rankPerm(p.ep+8,4),d,phase,-1))return d+phase;
-        return -1;
+        int cp=rankPerm(p.cp,8),fl=orient(p.eo,12,2),sl=t->middle(p);
+        for(int d=1;d<=exactDepth;d++)
+            if(direct(p,cp,tw,fl,sl,d,0,-1))return d;
+        for(int d=0;d<=12;d++)if(first(p,tw,fl,sl,d,0,-1))break;
+
+        // Preserve the original solver as a safety net. No unsearched
+        // continuation at that first entry can beat a result <= firstLimit
+        // because at most one turn can merge at the phase boundary.
+        if(best.empty()||int(best.size())>firstLimit){
+            fallback=true;
+            for(int d=0;d<=12;d++)if(first(p,tw,fl,sl,d,0,-1))break;
+        }
+        if(best.empty())return -1;
+        std::copy(best.begin(),best.end(),moves);
+        return int(best.size());
     }
 };
 }
@@ -289,14 +363,7 @@ Error solve(int n,const Facelets& state,Path& result){
     Solver task{common,tables};
     int len=task.run(n,p);
     if(len<0)return Search;
-    Path path;
-    for(int i=0;i<len;i++){
-        int m=task.moves[i];
-        if(!path.empty()&&path.back()/3==m/3){
-            int k=(path.back()%3+m%3+2)%4;
-            path.pop_back();if(k)path.push_back(m/3*3+k-1);
-        }else path.push_back(m);
-    }
+    Path path(task.moves,task.moves+len);
     auto replay=state;
     for(auto m:path)turn(n,replay,m);
     if(!complete(n,replay))return Search;

@@ -25,7 +25,7 @@ static int test(bool resize){
         std::string text;
         for(int k=0;k<9;k++)text+="?WYROGB"[g.color[k]];
         bool aligned=g.robust==9&&g.horizontal>=2&&g.vertical>=2&&text.find_first_not_of(text[0])!=std::string::npos
-              &&g.horizontal+g.vertical>=(fit.evidence>80?10:11);
+              &&((fit.evidence==100&&fit.side>96)||g.horizontal+g.vertical>=(fit.evidence>80?10:11));
         for(char c:text)if(std::count(text.begin(),text.end(),c)>=8)aligned=false;
         if(expected.find_first_not_of(expected[0])==std::string::npos)++solid;
         if(fit.solidGrid){aligned=true;passSolid++;goodSolid+=text==expected;}

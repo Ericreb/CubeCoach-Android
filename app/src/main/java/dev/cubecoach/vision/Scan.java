@@ -63,7 +63,11 @@ final class Scan {
             nearSolid=equal==1||equal==8;
         }
         int seams=measurements[28]+measurements[29];
-        weakGrid=follow&&seams<2*n*(n-1)-(located&&evidence>80?2:1);
+        // A thin seam can vanish when the detector resamples a larger face
+        // to 96 px. Require all native line probes to agree before using
+        // that evidence in place of a weak count on the resampled tile.
+        boolean nativeGrid=located&&evidence==100&&side>96&&aligned;
+        weakGrid=follow&&!nativeGrid&&seams<2*n*(n-1)-(located&&evidence>80?2:1);
         stable=streak>=4&&time-since>=170;
         elapsed=time-since;
         solidGrid=solid&&located&&measurements[35]!=0;

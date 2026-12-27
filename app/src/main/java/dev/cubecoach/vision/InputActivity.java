@@ -35,6 +35,12 @@ public final class InputActivity extends Ui implements Feed.Listener {
     private String adjusted;
     private FaceAlignment pending;
     private Feed feed;
+    private FrameLayout stack;
+    private LinearLayout editor;
+    private Practice guide;
+    private boolean requestGuide,inReview;
+    private int lastUp=-1,upStreak;
+    private TextView solveButton;
     private boolean front,video,live,requesting,auto=true,dialog,drag;
     private long savedAt;
     private String error,lastMessage;
@@ -54,7 +60,10 @@ public final class InputActivity extends Ui implements Feed.Listener {
             accepted=saved.getBoolean("accepted");focus=saved.getInt("focus",-1);
             original=saved.getByteArray("original");previousFace=saved.getByteArray("prev");
         }
-        LinearLayout root=root();
+        stack=new FrameLayout(this);stack.setFitsSystemWindows(true);stack.setBackgroundColor(BG);
+        setContentView(stack);
+        LinearLayout root=editor=box(false);
+        stack.addView(editor,new FrameLayout.LayoutParams(-1,-1));
         boolean wide=getResources().getConfiguration().orientation==2;
         boolean compact=getResources().getConfiguration().screenHeightDp<640;
         LinearLayout hdr=add(root,box(true),-1,46,0,0);
@@ -141,9 +150,12 @@ public final class InputActivity extends Ui implements Feed.Listener {
             face=Scan.ORDER[(i+1)%6];focus=-1;pose.clear();resetScan();refresh();
         },0);
         item(end,"检查八角",13,this::doctor,5);
-        TextView done=add(end,action("校验并求解",14,this::commit),0,-1,1.42f,5);
+        TextView done=solveButton=add(end,action("校验并求解",14,this::commit),0,-1,1.42f,5);
         selected(done,true);
         refresh();
+        if(saved!=null&&saved.getByteArray("guide")!=null){
+            beginGuide(saved);
+        }
     }
     private TextView centered(LinearLayout p,String label,int sp,int ink,boolean bold,int h){
         TextView t=add(p,label(label,sp,ink,bold),-1,h,0,0);t.setGravity(Gravity.CENTER);return t;
@@ -163,10 +175,10 @@ public final class InputActivity extends Ui implements Feed.Listener {
     private void help(){
         dialog=true;
         new AlertDialog.Builder(this).setTitle("看着小魔方翻面")
-            .setMessage("让一个面大致朝向镜头。灰格还没读到，金边代表正在预览，绿边代表该面已收录。点小魔方或已录的缩略图可以核对。\n\n三阶按中心色分面，整颗翻动即可，每面停稳半秒到一秒。二阶没有中心，请按前、右、后、左、上、下顺序翻整颗。采集时不要拧层。\n\n连扫默认开。整面同色也能自动收录，请露出四条边和格缝，停稳约一秒。固定框下的纯色面、重复图案、三阶仅一格不同或边界不清时请点按收录。自动框不合适时可点「自动找框」切换固定框，拖动可以平移。\n\n收齐后会尝试拼合各面的朝向。点「检查八角」可看立体提示。程序只在本机内存处理预览。")
+            .setMessage("让一个面大致朝向镜头。灰格还没读到，金边代表正在预览，绿边代表该面已收录。点小魔方或已录的缩略图可以核对。\n\n三阶按中心色分面，整颗翻动即可，每面停稳半秒到一秒。二阶没有中心，请按前、右、后、左、上、下顺序翻整颗。采集时不要拧层。\n\n连扫默认开。整面同色也能自动收录，请露出四条边和格缝，停稳约一秒。固定框下的纯色面、重复图案、三阶仅一格不同或边界不清时请点按收录。自动框不合适时可点「自动找框」切换固定框，拖动可以平移。\n\n收齐后会尝试拼合各面的朝向。后置连扫通过校验后会自动进入实景跟练。若有多种拼法，稍微倾斜，露出一条邻面，或点「实景跟练」核对。点「检查八角」可看立体提示。程序只在本机内存处理预览。")
             .setPositiveButton("明白",null).setOnDismissListener(d->{dialog=false;resetScan();}).show();
     }
-    private void modified(){original=unaligned=null;accepted=false;adjusted=null;pending=null;focus=-1;}
+    private void modified(){inReview=false;original=unaligned=null;accepted=false;adjusted=null;pending=null;focus=-1;}
     private void paintCell(int i){if(!(n==3&&i==4)){modified();state[face*n*n+i]=(byte)chosen;}}
     private void rotating(){
         byte[] copy=state.clone();int a=n*n*face;
@@ -196,6 +208,7 @@ public final class InputActivity extends Ui implements Feed.Listener {
         film.setVisibility(video?View.VISIBLE:View.GONE);
         manualBar.setVisibility(video?View.GONE:View.VISIBLE);
         orientation.setVisibility(video?View.GONE:View.VISIBLE);
+        solveButton.setText(video&&!front?"实景跟练":"校验并求解");
         boolean compactCamera=video&&n==3;
         read.setVisibility(compactCamera?View.GONE:View.VISIBLE);
         LinearLayout.LayoutParams lp=(LinearLayout.LayoutParams)end.getLayoutParams();
@@ -296,9 +309,51 @@ public final class InputActivity extends Ui implements Feed.Listener {
                 .setNegativeButton("再核对",null).setPositiveButton("试算解法",(d,i)->submit()).show();
         }else submit();
     }
-    private void doctor(){inspect(false);}
-    private void commit(){inspect(true);}
-    private void submit(){setResult(RESULT_OK,new Intent().putExtra("cube",state));finish();}
+    private void doctor(){requestGuide=false;inspect(false);}
+    private void commit(){
+        requestGuide=video&&!front;
+        if(requestGuide&&error!=null){useCamera();return;}
+        if(requestGuide){
+            align();
+            if(pending==null&&original==null&&Puzzle.check(n,state)==0){beginGuide(null);return;}
+        }
+        inspect(true);
+    }
+    private void submit(){
+        if(requestGuide&&original==null&&checkSelfPermission(Manifest.permission.CAMERA)==PackageManager.PERMISSION_GRANTED){
+            beginGuide(null);
+            if(feed==null)startCamera();
+        }else sendToPlayer(state);
+    }
+    private void sendToPlayer(byte[] cube){
+        setResult(RESULT_OK,new Intent().putExtra("cube",cube));finish();
+    }
+    private void beginGuide(Bundle restored){
+        if(guide!=null||isFinishing()||isDestroyed())return;
+        front=false;video=true;requestGuide=false;inReview=false;
+        int first=pose.face<0?face*4:pose.face*4+pose.turns;
+        guide=new Practice(this,n,restored!=null?restored.getByteArray("guide"):state,first,restored);
+        stack.addView(guide,new FrameLayout.LayoutParams(-1,-1));
+        editor.setVisibility(View.GONE);board.image=null;
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+    }
+    void endGuide(byte[] updated,boolean play){
+        if(guide==null)return;
+        int[] route=guide.remainingPath();
+        guide.release();stack.removeView(guide);guide=null;
+        if(play){
+            setResult(RESULT_OK,new Intent().putExtra("cube",updated).putExtra("route",route));
+            finish();return;
+        }
+        editor.setVisibility(View.VISIBLE);
+        if(!Arrays.equals(state,updated)){
+            state=updated.clone();modified();accepted=true;latest=-1;previousFace=null;
+        }
+        inReview=true;pose.clear();resetScan();refresh();
+    }
+    @Override public void onBackPressed(){
+        if(guide!=null)guide.leave();else super.onBackPressed();
+    }
     private void useCamera(){
         video=true;refresh();
         if(checkSelfPermission(Manifest.permission.CAMERA)==PackageManager.PERMISSION_GRANTED)startCamera();
@@ -317,14 +372,16 @@ public final class InputActivity extends Ui implements Feed.Listener {
         feed=new Feed(this,false,front,n,getWindowManager().getDefaultDisplay().getRotation()*90,this);
         feed.start();
     }
-    private void resetScan(){scan.reset();if(save!=null&&video)enabled(save,false);if(board!=null)board.invalidate();}
+    private void resetScan(){lastUp=-1;upStreak=0;scan.reset();if(save!=null&&video)enabled(save,false);if(board!=null)board.invalidate();}
     private void stop(){
         if(feed!=null){feed.close();feed=null;}
         error=null;drag=false;resetScan();board.image=null;
+        if(guide!=null)guide.pause();
     }
     @Override public boolean useTracker(){return false;}
     @Override public void frame(int[] pixels,int w,int h,int[] r,int fps){
         if(!video||!live||dialog||error!=null)return;
+        if(guide!=null){guide.frame(pixels,w,h);return;}
         if(board.image==null||board.image.getWidth()!=w||board.image.getHeight()!=h)
             board.image=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888);
         board.image.setPixels(pixels,0,w,0,0,w,h);
@@ -346,7 +403,20 @@ public final class InputActivity extends Ui implements Feed.Listener {
         boolean warn=false;
         if(complete){
             int err=Puzzle.check(n,state);
-            if(pending!=null)status="有多种拼法 · 点校验核对朝向";
+            if(pending!=null&&n==3&&!front&&auto&&good&&!inReview){
+                int up=SideHint.above(scan,pixels);
+                if(up!=lastUp){lastUp=up;upStreak=0;}
+                if(up>=0&&++upStreak>=5){
+                    byte[] choice=Grip.distinguish(pending,scan.cells,up);
+                    if(choice!=null){
+                        applyOrientation(choice);refresh();
+                        err=Puzzle.check(n,state);
+                        if(err==0){beginGuide(null);return;}
+                    }
+                }
+            }else upStreak=0;
+            if(pending!=null)status=n==3&&!front&&auto?
+                "略倾露出邻面，或点「实景跟练」核对":"有多种拼法 · 点右下角核对朝向";
             else if(err==5)status="可能有扭角 · 点「检查八角」看立体提示";
             else if(err!=0)status="颜色或朝向有冲突 · 请检查八角";
             else if(known&&good&&!pose.matching)status="和已录图案不一致 · 请核对";
@@ -381,7 +451,10 @@ public final class InputActivity extends Ui implements Feed.Listener {
         if(auto&&good&&smart&&found&&t-savedAt>700)capture(true);
     }
     private void text(TextView v,String s){if(!s.contentEquals(v.getText()))v.setText(s);}
-    @Override public void error(String message){error=message;resetScan();refresh();}
+    @Override public void error(String message){
+        error=message;resetScan();refresh();
+        if(guide!=null)guide.error(message);
+    }
     private void capture(boolean automatic){
         if(error!=null){useCamera();return;}
         if(!video||board.image==null||dialog||drag)return;
@@ -412,16 +485,18 @@ public final class InputActivity extends Ui implements Feed.Listener {
         if(doneCount()==6){
             align();resetScan();refresh();
             lastMessage="六面已收齐";info.setText(adjusted!=null?adjusted:lastMessage);
+            if(auto&&!front&&pending==null&&Puzzle.check(n,state)==0)beginGuide(null);
             return;
         }
         face=scan.next(state,f);
         lastMessage="已录 "+name(f)+(n==3?"  ·  翻到下一面":"  ·  下一面拍 "+name(face));
         resetScan();refresh();info.setText(lastMessage);
     }
-    @Override protected void onDestroy(){if(model!=null)model.release();super.onDestroy();}
+    @Override protected void onDestroy(){if(guide!=null)guide.release();if(model!=null)model.release();super.onDestroy();}
     @Override protected void onResume(){super.onResume();live=true;if(video&&feed==null&&!requesting)useCamera();}
     @Override protected void onPause(){live=false;stop();super.onPause();}
     @Override protected void onSaveInstanceState(Bundle b){
+        if(guide!=null)guide.save(b);
         super.onSaveInstanceState(b);b.putInt("face",face);b.putInt("color",chosen);b.putByteArray("state",state);
         b.putBoolean("auto",auto);b.putBoolean("track",scan.follow);b.putByteArray("raw",unaligned);
         b.putString("adjusted",adjusted);b.putBoolean("accepted",accepted);b.putInt("focus",focus);

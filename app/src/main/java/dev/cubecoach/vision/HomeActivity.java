@@ -70,7 +70,7 @@ public final class HomeActivity extends Ui {
         LinearLayout play=add(main,box(false),wide?0:-1,wide?-1:0,1,0);
         play.setPadding(dp(12),0,dp(12),0);
         LinearLayout source=add(play,box(true),-1,compact?36:42,0,2);
-        TextView camera=add(source,action("相机录入",15,()->input(true)),0,-1,1.35f,0);
+        TextView camera=add(source,action("相机录入 · AR",15,()->input(true)),0,-1,1.35f,0);
         style(camera,ACTIVE,MINT);
         item(source,"手动填色",14,()->input(false),6);
         cube=add(play,new CubeView(this),-1,0,1,0);
@@ -125,7 +125,7 @@ public final class HomeActivity extends Ui {
     private void help(){
         settle();
         new AlertDialog.Builder(this).setTitle("操作说明")
-            .setMessage("用「相机录入」或「手动填色」输入实体魔方。没有实物也可以直接在立体魔方上操作。\n\n沿最外排划动拧层，拖动空白处换视角。点一个面或「转面按键」可以用按钮拧六个面。视角复位只调整观察方向，恢复整色会重置整个局面。\n\n拧动后可撤销、重做或计算还原。播放时按住魔方会停在当前步结束的位置。手动拧动会清除旧解法。点步骤符号可跳到那一步之前，点「起点」返回本条解法的初始局面。\n\nU、R、F、D、L、B 依次是初始视角的上、右、前、下、左、后。正对该面看，单个字母表示顺时针 90°，带 ′ 表示逆时针，带 2 表示 180°。")
+            .setMessage("点「相机录入 · AR」后用后置镜头扫齐六面，跟着箭头一步一步转。转好后稍停，看到剩余步数减少再继续。可随时切换到 3D 步骤。也可以手动填色。没有实物也可以直接在立体魔方上操作。\n\n沿最外排划动拧层，拖动空白处换视角。点一个面或「转面按键」可以用按钮拧六个面。视角复位只调整观察方向，恢复整色会重置整个局面。\n\n拧动后可撤销、重做或计算还原。播放时按住魔方会停在当前步结束的位置。手动拧动会清除旧解法。点步骤符号可跳到那一步之前，点「起点」返回本条解法的初始局面。\n\nU、R、F、D、L、B 依次是初始视角的上、右、前、下、左、后。正对该面看，单个字母表示顺时针 90°，带 ′ 表示逆时针，带 2 表示 180°。")
             .setPositiveButton("知道了",null).show();
     }
     private void input(boolean camera){
@@ -137,6 +137,16 @@ public final class HomeActivity extends Ui {
         super.onActivityResult(req,result,data);
         if(req==11&&result==RESULT_OK&&data!=null){
             byte[] s=data.getByteArrayExtra("cube");if(s==null||Puzzle.check(n,s)!=0)return;
+            int[] route=data.getIntArrayExtra("route");
+            // A deliberate change to 3D playback must keep the chosen route.
+            if(route!=null){
+                byte[] end=s.clone();
+                for(int m:route)Puzzle.turn(n,end,m);
+                if(Puzzle.complete(n,end)){
+                    replace(s,false);base=s.clone();path=route;idx=0;
+                    fillSteps();refresh();return;
+                }
+            }
             replace(s,true);
         }
     }

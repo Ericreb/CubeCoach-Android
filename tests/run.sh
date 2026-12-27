@@ -6,5 +6,7 @@ ${CXX:-c++} -std=c++17 -Wall -Wextra -Werror -O2 -Icore core/vision.cpp core/sce
 out/check
 ${CXX:-c++} -std=c++17 -Wall -Wextra -Werror -O3 -Icore core/puzzle.cpp tests/puzzle.cpp -o out/puzzle
 out/puzzle
+${CXX:-c++} -std=c++17 -Wall -Wextra -Werror -O3 -Icore core/puzzle.cpp tests/short-path.cpp -o out/short-path
+out/short-path
 ${CXX:-c++} -std=c++17 -Wall -Wextra -Werror -O3 -Icore core/vision.cpp core/guided.cpp core/follow.cpp tests/follow-test.cpp -o out/follow-test
 out/follow-test "$@"

@@ -1,0 +1,180 @@
+package dev.cubecoach.replay;
+
+import android.app.Activity;
+import android.app.Instrumentation;
+import android.content.Intent;
+import android.os.Bundle;
+import android.os.SystemClock;
+import android.util.Log;
+import android.widget.TextView;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.util.Arrays;
+
+/** Installed separately on the test emulator, never packaged with the app.
+ * The pixel source replaces only the camera. Use the real frame listener,
+ * vision engine, auto-save, solver, pose matcher, and rendered views. */
+public final class FrameTest extends Instrumentation {
+    private static final String PKG="dev.cubecoach.vision",TAG="GuideTest";
+    private static final String SIX="UUUUUUFFFRRRFRRRFFDDDDFLDDDBRBBDRLDRLLLFLLFLLBBBBBUUBU";
+    private static final String LONG="BFRRUUFBUFBBURLULBDDLBFLRDFBLRDDBDRDUDLULRRFDURLFBFLUF";
+    private static final int[] PALETTE={0xf0f0ee,0xe22037,0x19bf65,0xfcd122,0xe46415,0x214fcf};
+    private final int[] pixels=new int[240*320],raw=new int[35];
+    private final byte[] cube=new byte[54];
+    private Bundle params;
+    private Activity a;
+    private Object guide;
+    private Method frame,turn;
+
+    @Override public void onCreate(Bundle b){params=b==null?new Bundle():b;start();}
+    private interface Step {void run()throws Exception;}
+    private void sync(Step step)throws Exception{
+        Throwable[] e={null};
+        runOnMainSync(()->{try{step.run();}catch(Throwable err){e[0]=err;}});
+        if(e[0]!=null)throw new Exception("UI",e[0]);
+    }
+    private Field field(Object x,String key)throws Exception{
+        Field f=x.getClass().getDeclaredField(key);f.setAccessible(true);return f;
+    }
+    private Object get(Object x,String key)throws Exception{return field(x,key).get(x);}
+    private Method method(Class<?> c,String key,Class<?>... signature)throws Exception{
+        Method m=c.getDeclaredMethod(key,signature);m.setAccessible(true);return m;
+    }
+    private void check(boolean ok,String why){if(!ok)throw new AssertionError(why);}
+    private void setup(boolean longer)throws Exception{
+        for(int i=0;i<54;i++)cube[i]=(byte)"URFDLB".indexOf((longer?LONG:SIX).charAt(i));
+        Intent intent=new Intent(Intent.ACTION_MAIN).setClassName(PKG,PKG+".InputActivity")
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TASK)
+            .putExtra("camera",false).putExtra("n",3).putExtra("cube",cube.clone());
+        a=startActivitySync(intent);waitForIdleSync();
+        frame=method(a.getClass(),"frame",int[].class,int.class,int.class,int[].class,int.class);
+        turn=method(a.getClassLoader().loadClass(PKG+".Puzzle"),"turn",int.class,byte[].class,int.class);
+        sync(()->{
+            byte[] initial= cube.clone();
+            Arrays.fill(initial,18,27,(byte)-1);initial[22]=2;
+            field(a,"state").set(a,initial);
+            field(a,"video").setBoolean(a,true);method(a.getClass(),"refresh").invoke(a);
+        });
+    }
+    private void draw(int f,int quarter){
+        int[] map=new int[9];
+        if(f>=0)for(int i=0;i<9;i++){
+            int at=i;for(int r=0;r<quarter;r++)at=(at%3)*3+2-at/3;
+            map[at]=cube[f*9+i];
+        }
+        for(int y=0;y<320;y++)for(int x=0;x<240;x++){
+            float a=(x-120)/50f+1.5f,b=(y-160)/50f+1.5f;
+            int rgb=0x483a34;
+            if(f>=0&&a>=0&&a<3&&b>=0&&b<3){
+                int col=(int)a,row=(int)b;
+                double u=Math.max(0,Math.abs(a-col-.5)-.37);
+                double v=Math.max(0,Math.abs(b-row-.5)-.37);
+                rgb=u*u+v*v>.013?0x111416:PALETTE[map[row*3+col]];
+            }
+            pixels[x+240*y]=0xff000000|rgb;
+        }
+    }
+    private void show(int f,int quarter,int count)throws Exception{
+        draw(f,quarter);
+        for(int i=0;i<count;i++){
+            long t=SystemClock.elapsedRealtime();
+            sync(()->frame.invoke(a,pixels,240,320,raw,10));
+            SystemClock.sleep(Math.max(1,108+t-SystemClock.elapsedRealtime()));
+        }
+    }
+    // Read the cue on the UI thread immediately after the accepted frame.
+    // On a software emulator e.g. screencap can take longer than the camera
+    // continuity timeout. A following frame may correctly hide the arrow.
+    // Do not patch application clocks, votes or the tracker's internal state.
+    private void observe(int f,int quarter,int step,int cue,int other)throws Exception{
+        draw(f,quarter);
+        boolean[] seen={false};
+        for(int i=0;i<55&&!seen[0];i++){
+            long t=SystemClock.elapsedRealtime();
+            sync(()->{
+                frame.invoke(a,pixels,240,320,raw,10);
+                int index=(Integer)get(guide,"idx");
+                check(index<=step,"double count");
+                int actual=(Integer)get(guide,"shown");
+                check(actual<0||actual==cue,"wrong arrow "+actual+" expected "+cue);
+                check((Integer)get(guide,"other")<0||(Integer)get(guide,"other")==other,"wrong off-plan turn");
+                seen[0]=index==step&&actual==cue&&(Integer)get(guide,"other")==other;
+                if(f>=0&&step<6&&other<0&&cue<0)seen[0]&=(Boolean)get(guide,"faceCheck");
+            });
+            SystemClock.sleep(Math.max(1,108+t-SystemClock.elapsedRealtime()));
+        }
+        if(!seen[0])sync(()->log("TIMEOUT"));
+        check(seen[0],"cue timeout at step "+step+" wanted "+cue+" off-plan "+other);
+    }
+    private void log(String label)throws Exception{
+        String s=label;
+        for(String key:new String[]{"remaining","notation","status","hint","comparison"})
+            s+=" "+((TextView)get(guide,key)).getText();
+        Log.i(TAG,s);
+    }
+    private void runPractice()throws Exception{
+        boolean longer=params.containsKey("long");
+        setup(longer);
+        for(int i=0;i<5&&guide==null;i++){
+            show(2,0,10);
+            sync(()->{guide=get(a,"guide");if(guide==null)Log.i(TAG,"scanning "+((TextView)get(a,"info")).getText());});
+        }
+        check(guide!=null,"guide did not open automatically");
+        final int[][] answer={null};
+        for(int i=0;i<400&&answer[0]==null;i++){
+            sync(()->answer[0]=(int[])get(guide,"path"));
+            SystemClock.sleep(200);
+        }
+        check(answer[0]!=null,"missing solution");
+        Log.i(TAG,"AUTO "+Arrays.toString(answer[0]));
+        if(longer){
+            observe(5,0,0,3,-1);
+            sync(()->{
+                log("LONG");
+                check(answer[0].length==20,"comparison did not choose the shorter plan");
+                check((Integer)get(guide,"offer")==5,"no alternate first move");
+                int[][] choices=(int[][])get(guide,"choices");
+                check(choices[5].length==23,"wrong alternate count");
+            });
+            return;
+        }
+        check(Arrays.equals(answer[0],new int[]{3,0,12,8,2,5}),"initial solution");
+        observe(2,0,0,3,-1);
+        sync(()->{log("FIRST");check((Integer)get(guide,"shown")==3,"R arrow");});
+        SystemClock.sleep(3200);
+        show(-1,0,4);
+        sync(()->check((Integer)get(guide,"shown")==-1,"stale arrow"));
+        observe(2,1,0,9,-1);
+        sync(()->{log("ROLL");check((Integer)get(guide,"shown")==9,"D arrow after CW grip");});
+        SystemClock.sleep(1800);
+        observe(4,0,0,15,-1);
+        sync(()->{log("FLIP");check((Integer)get(guide,"idx")==0,"grip counted as a turn");});
+        observe(2,0,0,3,-1);
+        turn.invoke(null,3,cube,5);observe(2,0,0,-1,5);
+        sync(()->{log("OFF");check((Integer)get(guide,"idx")==0&&(Integer)get(guide,"other")==5,"wrong turn accepted");});
+        turn.invoke(null,3,cube,3);observe(2,0,0,3,-1);
+        for(int i=0;i<answer[0].length;i++){
+            int m=answer[0][i],f=m/3==2?1:2;
+            if(i==3){
+                observe(2,3,3,-1,-1);
+                sync(()->{log("FRONT");check((Integer)get(guide,"shown")==-1,"front turn repeated");});
+            }
+            turn.invoke(null,3,cube,m);
+            observe(f,0,i+1,new int[]{0,12,8,2,5,-1}[i],-1);
+            final int step=i+1;
+            sync(()->{log("TURN "+step);check((Integer)get(guide,"idx")==step,"failed step "+step);
+                check(Arrays.equals((byte[])get(guide,"state"),cube),"cube mismatch");});
+        }
+    }
+    @Override public void onStart(){
+        Bundle out=new Bundle();int status=Activity.RESULT_OK;
+        try{
+            runPractice();Log.i(TAG,"PASS");out.putString("stream","PASS");
+        }catch(Throwable e){
+            Log.e(TAG,"FAILED",e);out.putString("stream",Log.getStackTraceString(e));status=Activity.RESULT_CANCELED;
+        }
+        sendStatus(1,out);
+        SystemClock.sleep(Integer.parseInt(params.getString("hold","15"))*1000L);
+        finish(status,out);
+    }
+}

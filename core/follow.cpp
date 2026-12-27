@@ -90,7 +90,7 @@ static float support(const Pose& a,const uint32_t* p,int w,int h,int n,Lines& li
                 float t=a.side*((j+.5f)/(5*n)-.5f);
                 auto read=[&](float f){return axis?at(t,f):at(f,t);};
                 auto q=read(d-r);
-                for(int k=-r+2;k<=r;k+=2)if(diff(q,read(d+k))>=42){++hits;break;}
+                for(int k=-r+1;k<=r;k++)if(diff(q,read(d+k))>=42){++hits;break;}
             }
             if(hits>=n*2){++strong;if(i>0&&i<n)++middle;}
             int& weakest=(i==0||i==n)?lines.rim:lines.cut;
@@ -121,6 +121,14 @@ Fit follow(const uint32_t* p,int w,int h,int n,int x,int y,int side){
         for(int k=0;k<24;k+=8){
             int u=int(b[2]>>k&255)-int(b[-2]>>k&255);
             int v=int(b[2*w]>>k&255)-int(b[-2*w]>>k&255);
+            int g=u*u+v*v;
+            if(g>maxg){dx=u;dy=v;maxg=g;}
+        }
+        // A narrow joint can land exactly between the stride-two taps.
+        // Use odd offsets for a second gradient before discarding a pixel.
+        if(maxg<45*45)for(int k=0;k<24;k+=8){
+            int u=int(b[1]>>k&255)-int(b[-1]>>k&255);
+            int v=int(b[w]>>k&255)-int(b[-w]>>k&255);
             int g=u*u+v*v;
             if(g>maxg){dx=u;dy=v;maxg=g;}
         }
