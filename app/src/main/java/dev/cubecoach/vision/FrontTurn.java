@@ -20,6 +20,18 @@ final class FrontTurn {
     void reset(){grip=-1;}
     boolean pending(){return grip>=0&&peak>=12&&(peak<=68||split)&&last-start<1200;}
 
+    // A passing two-plane fit can agree with the held grip at either end
+    // of a measured quarter turn. It never supplies an angle, refreshes
+    // the last-seen timestamp, proves a split, or counts toward settling.
+    void bridge(Sight b,int pose,int edge,int result,long now){
+        if(grip<0)return;
+        votes=0;
+        boolean consistent=result==Witness.BEFORE&&peak<=6||
+                result==b.move&&split&&peak>=54;
+        if(!consistent||pose<0||b.other>=0||now<=last||now-seen>145||
+                pose!=grip&&Witness.neighbor(pose,edge)!=grip)reset();
+    }
+
     private void arm(Sight b,Scan s,int g,long now){
         if(g<0||g/4!=b.move/3||Grip.single(Grip.matches(3,b.tracker.state,s.cells))!=g)
             return;

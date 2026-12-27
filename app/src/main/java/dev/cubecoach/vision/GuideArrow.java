@@ -8,13 +8,10 @@ import android.graphics.Typeface;
 
 /** Camera-relative guide. The camera image, like the detected grid, is not mirrored. */
 final class GuideArrow {
-    private static final int INK=0xe4081422, MINT=0xff83ffda, GOLD=0xffffd083;
+    private static final int INK=0xe4081422, MINT=0xff83ffda;
     private final Paint pen=new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path arrow=new Path();
     private final RectF orbit=new RectF(-318,-318,318,318);
-    private final RectF rearArc=new RectF(-443,-552,443,334);
-    private final RectF lock=new RectF(-201,10,-160,56);
-
     GuideArrow(){
         pen.setStrokeCap(Paint.Cap.ROUND);
         pen.setStrokeJoin(Paint.Join.ROUND);
@@ -25,7 +22,7 @@ final class GuideArrow {
     // Work in a 1000-unit square. Apply the camera roll exactly once, and only
     // to geometry: the badge stays upright even when the cube is held diagonally.
     void draw(Canvas canvas,float cx,float cy,float side,float roll,int n,int localMove,float phase){
-        if(side<=0 || (n!=2&&n!=3) || localMove<0 || localMove>=18)return;
+        if(side<=0 || (n!=2&&n!=3) || localMove<0 || localMove>=15)return;
         int face=localMove/3;
         boolean reverse=localMove%3==2,half=localMove%3==1;
         float angle=(float)Math.toDegrees(roll);
@@ -34,9 +31,7 @@ final class GuideArrow {
         canvas.translate(cx,cy);
         canvas.scale(side*.001f,side*.001f);
         canvas.rotate(angle);
-        if(face==5){
-            rear(canvas,n,localMove,angle,t);
-        }else if(face==2){
+        if(face==2){
             focus(canvas,480,MINT);
             int base=canvas.save();
             if(reverse)canvas.scale(-1,1);
@@ -62,40 +57,6 @@ final class GuideArrow {
             }
         }
         canvas.restoreToCount(save);
-    }
-
-    // One gold arc over the upper edge. The tip and moving highlight
-    // encode the same action as the rear-layer animation on the model.
-    private void rear(Canvas c,int n,int move,float angle,float t){
-        int sweep=RearTurn.screenDegrees(move);
-        boolean half=Math.abs(sweep)==180;
-        int base=c.save();
-        if(sweep>0)c.scale(-1,1);
-        float start=half?0:-45, end=start-Math.abs(sweep);
-        arrow.rewind();
-        arrow.addArc(rearArc,start,end-start);
-        double theta=Math.toRadians(end);
-        float u=(float)Math.cos(theta),v=(float)Math.sin(theta);
-        float x=443*u,y=443*v-109;
-        // Tangent along a negative sweep in Canvas coordinates is (v,-u).
-        arrow.moveTo(x-90*v+76*u,y+90*u+76*v);
-        arrow.lineTo(x,y);
-        arrow.lineTo(x-90*v-76*u,y+90*u-76*v);
-        stroke(INK,74);c.drawPath(arrow,pen);
-        stroke(GOLD,45);c.drawPath(arrow,pen);
-        double a=Math.toRadians(start+(end-start)*t);
-        pulse(c,443*(float)Math.cos(a),443*(float)Math.sin(a)-109,t);
-        c.restoreToCount(base);
-
-        // Keep both lines upright and visibly anchored on the *fixed* face.
-        c.rotate(-angle);
-        fill(INK);c.drawRoundRect(-238,-114,238,114,48,48,pen);
-        stroke(GOLD,6);c.drawRoundRect(-238,-114,238,114,48,48,pen);
-        fill(GOLD);pen.setTextSize(86);
-        c.drawText(half?"背层 180°":"背层 90°",0,-24,pen);
-        stroke(0xfff4f8ff,11);c.drawArc(lock,180,180,false,pen);
-        fill(0xfff4f8ff);c.drawRoundRect(-213,32,-148,80,11,11,pen);
-        pen.setTextSize(64);c.drawText(n==3?"固定前两层":"固定前一层",46,74,pen);
     }
 
     private void stroke(int color,float width){

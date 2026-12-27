@@ -19,6 +19,9 @@ public final class FrameTest extends Instrumentation {
     private static final String PKG="dev.cubecoach.vision",TAG="GuideTest";
     private static final String SIX="UUUUUUFFFRRRFRRRFFDDDDFLDDDBRBBDRLDRLLLFLLFLLBBBBBUUBU";
     private static final String FIELD="OYYOWYOGB"+"RRRRRRRRR"+"GYWBGBWWY"+"GGBBYWBOW"+"YGYYOWOOO"+"GBBGBOGWW";
+    // A valid saved 19-move solution, independent of the cost heuristic's
+    // current first choice. Starts with F R B2 in fixed cube coordinates.
+    private static final int[] ROUTE={6,3,16,0,5,1,12,6,1,7,2,7,11,16,11,13,7,1,16};
     private static final String LONG="BFRRUUFBUFBBURLULBDDLBFLRDFBLRDDBDRDUDLULRRFDURLFBFLUF";
     private static final int[] PALETTE={0xf0f0ee,0xe22037,0x19bf65,0xfcd122,0xe46415,0x214fcf};
     private final int[] pixels=new int[240*320],raw=new int[35];
@@ -53,6 +56,12 @@ public final class FrameTest extends Instrumentation {
     private void deliver()throws Exception{
         if(scan==null)frame.invoke(a,pixels,240,320,raw,10);
         else measure.invoke(a,pixels,240,320,raw,0,current,-1);
+        // Inspect every frame, including transient states and partial views.
+        if(guide!=null){
+            check((Integer)get(guide,"shown")<15,"hidden layer cue");
+            check(!text("notation").startsWith("B"),"back move surfaced");
+            check(!text("status").contains("轻倾"),"obsolete tilt instruction");
+        }
     }
 
     @Override public void onCreate(Bundle b){params=b==null?new Bundle():b;start();}
@@ -199,6 +208,119 @@ public final class FrameTest extends Instrumentation {
         image[0].recycle();
         Log.i(TAG,"snapshot "+target);
     }
+    private String text(String field)throws Exception{
+        return ((TextView)get(guide,field)).getText().toString();
+    }
+
+    // Drive only camera pixels from here on. No votes or clocks are injected.
+    private int pivot(int f,int q,int step,String name)throws Exception{
+        draw(f,q);prepareFrame();
+        int[] target={-1,-1};
+        boolean[] seen={false};
+        sequence(40,seen,()->{
+            deliver();
+            int idx=(Integer)get(guide,"idx");
+            check(idx<=step,"pivot counted twice");
+            if(idx!=step||!"整颗".equals(text("notation")))return;
+            Object g=get(guide,"guidance");
+            if((Integer)get(g,"phase")!=2)return;
+            target[0]=(Integer)get(g,"edge");target[1]=(Integer)get(g,"center");
+            check((Integer)get(guide,"shown")==-1,"layer cue during pivot");
+            check(!( (TextView)get(guide,"confirm")).isEnabled(),"manual advance during pivot");
+            check(text("status").contains("整颗"),"missing whole-cube label");
+            check(Arrays.equals((byte[])get(guide,"state"),cube),"state changed on regrip");
+            seen[0]=true;
+        });
+        sync(()->log(name));
+        check(seen[0]&&target[0]>=0&&target[0]<=3,"no directional pivot");
+        // Expected center viewed after rolling these three reference grips.
+        int[] expected=f==2?new int[]{0,1,3,4}:q==2?new int[]{3,5,0,2}:new int[]{0,2,3,5};
+        check(target[1]==expected[target[0]],"pivot target mismatch "+target[0]+" -> "+target[1]);
+        snapshot(name);
+        return target[0];
+    }
+    private void commitSide(int f,int q,int step,int move,String name)throws Exception{
+        turn.invoke(null,3,cube,move);
+        draw(f,q);prepareFrame();
+        boolean[] accepted={false};
+        sequence(45,accepted,()->{
+            deliver();
+            int i=(Integer)get(guide,"idx");
+            check(i==step||i==step+1,"skipped a step");
+            accepted[0]=i==step+1;
+        });
+        if(!accepted[0])sync(()->log("TIMEOUT"));
+        check(accepted[0],"no automatic commit "+name);
+        show(f,q,7);
+        sync(()->{
+            log(name);
+            check((Integer)get(guide,"idx")==step+1,"counted held pose twice");
+            check(Arrays.equals((byte[])get(guide,"state"),cube),"wrong layer committed "+name);
+        });
+    }
+    private void fieldPractice()throws Exception{
+        // Test the actual saved-session path with a known legal solution.
+        byte[] end=cube.clone();
+        for(int m:ROUTE)turn.invoke(null,3,end,m);
+        for(int i=0;i<54;i++)check(end[i]==i/9,"fixture route must solve");
+        sync(()->{
+            check(Arrays.equals((byte[])get(guide,"state"),cube),"field capture changed");
+            Bundle saved=new Bundle();
+            saved.putByteArray("guide",cube.clone());
+            saved.putIntArray("guidePath",ROUTE.clone());
+            saved.putInt("guideGrip",18);
+            saved.putBoolean("compared",true);
+            method(a.getClass(),"endGuide",byte[].class,boolean.class).invoke(a,cube.clone(),false);
+            method(a.getClass(),"beginGuide",Bundle.class).invoke(a,saved);
+            guide=get(a,"guide");
+        });
+        observe(4,2,0,12,-1); // Orange front, yellow up. Turn the green layer.
+        sync(()->log("ORANGE"));
+        if(params.containsKey("equal")){
+            drawTilt(45);prepareFrame();
+            boolean[] dual={false};
+            sequence(45,dual,()->{
+                deliver();
+                check((Integer)get(guide,"idx")==0,"two-face grip counted as turn");
+                dual[0]=get(guide,"mainQuad")!=null&&(Integer)get(guide,"shown")==12;
+            });
+            check(dual[0],"no projected L on measured pair");
+            sync(()->{
+                TextView meter=(TextView)get(guide,"metrics");
+                check(meter.getText().toString().contains("绘制"),"missing display statistics");
+                check(meter.performClick()&&meter.getText().toString().contains("目标"),"pose meter");
+                Log.i(TAG,"DETAIL "+meter.getText());
+                check(meter.performClick()&&meter.getText().toString().contains("相机"),"source meter");
+                log("DUAL");
+            });
+            snapshot("dual");
+            observe(4,2,0,12,-1);
+        }
+        turn.invoke(null,3,cube,6);
+        int edge=pivot(4,2,1,"pivot");
+        show(-1,0,5);
+        sync(()->{
+            log("COVERED");
+            check((Integer)get(guide,"shown")==-1,"stale cue");
+            check((Integer)get(guide,"idx")==1,"lost frame counted as turn");
+        });
+        check(pivot(4,2,1,"resumed")==edge,"pivot changed after occlusion");
+        int f=new int[]{3,5,0,2}[edge],q=new int[]{3,2,1,2}[edge];
+        int[] sides={0,3,9,12};
+        observe(f,q,1,sides[edge],-1);
+        sync(()->log("SIDE"));
+        snapshot("side");
+        commitSide(f,q,1,3,"RED_OK");
+        // Green now faces the camera. The blue layer is hidden, including
+        // its 180-degree action. Only one turn after the pivot may count.
+        edge=pivot(2,0,2,"halfPivot");
+        f=new int[]{0,1,3,4}[edge];
+        observe(f,0,2,sides[edge]+1,-1);
+        sync(()->log("SIDE_180"));
+        snapshot("halfSide");
+        commitSide(f,0,2,16,"BLUE_OK");
+    }
+
     private void runPractice()throws Exception{
         boolean longer=params.containsKey("long");
         setup(longer);
@@ -216,76 +338,7 @@ public final class FrameTest extends Instrumentation {
         check(answer[0]!=null,"missing solution");
         Log.i(TAG,"AUTO "+Arrays.toString(answer[0]));
         if(params.containsKey("field")){
-            check(answer[0].length==18&&answer[0][0]==15,"field route");
-            // Orange upright per the original photo. First stable live view
-            // selects the route. Turning the red rear layer cannot change
-            // a single orange-face pixel. A brief right tilt reveals it.
-            observe(4,2,0,12,-1);
-            sync(()->{
-                log("ORANGE");
-                int[] chosen=(int[])get(guide,"path");
-                check(chosen.length==19&&chosen[0]==6&&chosen[1]==3,"no grip-aware route");
-            });
-            turn.invoke(null,3,cube,6);
-            observe(4,2,1,15,-1);
-            sync(()->{log("BACK");check((Integer)get(get(guide,"follow"),"edge")==1,"expected right tilt");});
-            sync(()->{
-                check((Integer)get(get(guide,"guidance"),"phase")==0,"tilt shown during rear cue");
-                check(((TextView)get(guide,"status")).getText().toString().contains("背层上沿向左"),"B action");
-            });
-            snapshot("rear");
-            show(-1,0,4);
-            sync(()->{log("COVERED");check((Integer)get(guide,"shown")==-1,"stale cue");});
-            turn.invoke(null,3,cube,3);
-            show(4,2,7);
-            sync(()->{log("TILT");check((Integer)get(guide,"idx")==1,"blind back count");});
-            sync(()->{
-                Object hint=get(guide,"guidance");
-                check((Integer)get(hint,"phase")==2,"missing tilt overlay");
-                check((Integer)get(hint,"edge")==1&&(Integer)get(hint,"center")==5,"wrong tilt color");
-            });
-            snapshot("tilt");
-            boolean equal=params.containsKey("equal");
-            int[][] views=new int[2][];
-            Object[] readings=new Object[2];
-            for(int j=0;j<2;j++){
-                drawTilt(equal?44+2*j:27);prepareFrame();
-                views[j]=pixels.clone();readings[j]=current;
-            }
-            boolean[] accepted={false};
-            int[] index={0};
-            sequence(50,accepted,()->{
-                int j=index[0]++%2;
-                System.arraycopy(views[j],0,pixels,0,pixels.length);
-                current=readings[j];deliver();
-                accepted[0]=(Integer)get(guide,"idx")==2;
-            });
-            check(accepted[0],"tilt missed");
-            if(equal){
-                boolean[] aligned={false};
-                drawTilt(45);prepareFrame();
-                sequence(55,aligned,()->{
-                        deliver();
-                        check((Integer)get(guide,"idx")==2,"counted twice");
-                        int move=(Integer)get(guide,"shown");
-                        check(move<0||move==4,"changed grip on crossover: "+move);
-                        aligned[0]=move==4&&get(guide,"mainQuad")!=null;
-                });
-                check(aligned[0],"expected next projected arrow");
-                sync(()->{
-                    TextView meter=(TextView)get(guide,"metrics");
-                    check(meter.getText().toString().contains("绘制"),"missing display statistics");
-                    check(meter.performClick()&&meter.getText().toString().contains("目标"),"pose meter");
-                    Log.i(TAG,"DETAIL "+meter.getText());
-                    check(meter.performClick()&&meter.getText().toString().contains("相机"),"source meter");
-                    log("DUAL");
-                    check(Arrays.equals((byte[])get(guide,"state"),cube),"dual state");
-                });
-                snapshot("dual");
-                SystemClock.sleep(Integer.parseInt(params.getString("screenshot","0"))*1000L);
-            }
-            observe(4,2,2,4,-1);
-            sync(()->{log("NEXT");check(Arrays.equals((byte[])get(guide,"state"),cube),"verified state");});
+            fieldPractice();
             return;
         }
         if(longer){
@@ -308,7 +361,7 @@ public final class FrameTest extends Instrumentation {
         observe(2,1,0,9,-1);
         sync(()->{log("ROLL");check((Integer)get(guide,"shown")==9,"D arrow after CW grip");});
         SystemClock.sleep(1800);
-        observe(4,0,0,15,-1);
+        pivot(4,0,0,"flip");
         sync(()->{log("FLIP");check((Integer)get(guide,"idx")==0,"grip counted as a turn");});
         observe(2,0,0,3,-1);
         turn.invoke(null,3,cube,5);observe(2,0,0,4,5);

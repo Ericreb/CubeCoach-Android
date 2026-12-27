@@ -17,6 +17,7 @@ final class Sight {
     final int[] score=new int[6];
     int phase=SEEK,goal=-1,pose=-1,cue=-1,other=-1;
     private int preferred;
+    int following=-1;
     private final int highest;
     private final byte[] sample,second=new byte[9];
     private int edge=-1;
@@ -54,11 +55,21 @@ final class Sight {
     // subsequent turns. Keep any safe grip already chosen by the user.
     static Sight start(int n,byte[] cube,int[] path,int index){
         Sight first=new Sight(n,cube,path[index],index+2==path.length?path[index+1]:-1);
+        if(index+1<path.length)first.following=path[index+1];
         if(n!=3||first.highest<140)return first;
         first.preferred=Comfort.prefer(cube,path,index,first.preferred);
         return first;
     }
     int fallback(){return preferred;}
+    // A visible strip can be physically moving yet have identical colors at
+    // both ends (common near a half-turn finish). If a more useful view
+    // exists, get that grip before asking the user to turn this layer.
+    boolean sameStrip(int face){
+        if(n!=3||face<0||face>=6||face%3==move/3%3||score[face]!=0||highest==0)return false;
+        for(int k=face*9;k<face*9+9;k++)
+            if(tracker.state[k]!=tracker.after[move][k])return false;
+        return true;
+    }
     // A side reading interrupts consecutive front samples, not the pending step.
     void interrupt(){votes=0;clearTies();tracker.forget();}
     private byte[] face(byte[] s,int f){
@@ -227,6 +238,19 @@ final class Sight {
         // short window. A changed sticker cannot be voted in by prediction.
         tracker.forget();
         int kind=tracker.observe(grid,top,true);
+        // A changed, complete grid already ruled out all 24 original
+        // grips but left (e.g.) a quarter vs a half turn tied. A second
+        // complete grid can distinguish the two even if that grid alone
+        // would also fit the unturned cube. Never begin this proof with
+        // an unchanged view. Every new image has its own stability gate.
+        if(ambiguousMask!=0&&tracker.armed&&now>=ambiguousAt&&now-ambiguousAt<=3800&&
+           (n==2||center!=ambiguousFace)&&(kind==HOLD||kind==AMBIGUOUS||n==2&&kind==CHECK)&&
+           (ambiguousMask&tracker.candidates(grid))==mask(move)){
+            kind=EXPECTED;
+        }
+        if(kind==CHECK&&n==2&&Integer.bitCount(tracker.choices)>1){
+            ambiguousMask=tracker.choices;ambiguousAt=now;
+        }
         if(kind==CHECK&&n==3){
             int bits=tracker.choices;
             if(ambiguousFace!=center&&ambiguousMask!=0&&(ambiguousMask&bits)!=0)

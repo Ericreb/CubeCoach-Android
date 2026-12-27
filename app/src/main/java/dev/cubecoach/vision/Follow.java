@@ -22,6 +22,9 @@ final class Follow {
     boolean swapped;
     private int pending=-1, requested=-1, lastKey=-1, lastSeen=-1;
     private long started,last,movingUntil,until;
+    private static final int PAIR_GAP_MS=140;
+    private int measuredA,measuredB,measuredResult;
+    private long pausedAt=-1;
     private boolean changed,fixIssued,anchored;
 
     // A fading cue is a display aid only. It never arms the matcher, supplies
@@ -39,7 +42,7 @@ final class Follow {
     void reset(){
         pending=requested=lastKey=lastSeen=edge=glimpse=-1;
         anchored=orient=fixIssued=checking=changed=false;votes=movement=0;movingUntil=until=0;
-        clearPair();anchorGrip=-1;
+        clearPair();anchorGrip=-1;pausedAt=-1;
         heldCue=heldGrip=heldEdge=issued=-1;
         holdUntil=lastView=0;verifying=uncertain=false;
         motion.reset();base.resetVotes();partial.reset();front.reset();
@@ -81,11 +84,31 @@ final class Follow {
         anchorGrip=pairGrip;
     }
 
+    // At the edge of the second-plane detector's range, a frame can lose
+    // the side while the visible grid is still an exact match. Pause the
+    // previous run only for one of those same two faces at the SAME roll.
+    // This frame contributes neither votes nor elapsed time to a pair.
+    private void pausePair(Scan s,long now){
+        if(votes==0)return;
+        byte[] cells=partial.masked?partial.cells:s.cells;
+        boolean usable=partial.masked?partial.visible>=7:s.quality==9&&s.seen==9;
+        int g=cells[4]==measuredA/4?measuredA:cells[4]==measuredB/4?measuredB:-1;
+        if(!usable||!s.located||s.oblique||!s.aligned||g<0||now<=last||
+           now-last>PAIR_GAP_MS||base.other>=0||
+           measuredResult!=Witness.BEFORE&&measuredResult!=base.move||
+           !fits(cells,g,measuredResult==Witness.BEFORE?base.tracker.state:base.tracker.after[base.move])){
+            votes=0;
+            return;
+        }
+        if(pausedAt<0)pausedAt=now;
+    }
+
     // Share the same verification gate between native complete pairs and
     // shallow-tilt fits. Do not merge sticker samples from different times.
     private boolean pair(byte[] a,byte[] b,int side,float tilt,long now){
-        front.reset();partial.reset();base.interrupt();base.gap();
+        partial.reset();base.interrupt();base.gap();
         int result=pairResult=witness.read(base,a,b,side);
+        front.bridge(base,witness.pose,side,result,now);
         if(result==Witness.UNKNOWN||!base.tracker.armed&&result!=Witness.BEFORE){
             // A new observation must first establish the expected BEFORE
             // state. Never reinterpret contradictory planes as a flat face.
@@ -96,9 +119,12 @@ final class Follow {
         int raw=witness.pose;
         displayPair(raw,side,tilt);
         int key=(result+3)*128+Witness.pairKey(raw,side);
-        if(votes==0||key!=lastKey||now<=last||now-last>480){
+        if(votes==0||key!=lastKey||now<=last||now-last>480||
+                pausedAt>=0&&(now<=pausedAt||now-last>PAIR_GAP_MS)){
             lastKey=key;votes=0;started=now;
-        }
+        }else if(pausedAt>=0)started+=now-pausedAt;
+        pausedAt=-1;
+        measuredA=raw;measuredB=Witness.neighbor(raw,side);measuredResult=result;
         last=now;votes=Math.min(votes+1,1000);
         if(pending>=0)waitSide();
         base.pose=pairGrip;
@@ -233,7 +259,6 @@ final class Follow {
         // camera thread has already searched this frame and cached the fit.
         flank=s.wide(pixels);
         if(flank!=null)return pair(flank.front,flank.cells,flank.edge,flank.tilt,now);
-        votes=0;
         boolean ready=s.located&&!s.oblique&&s.aligned&&s.quality==9&&s.seen==9;
         // A short loss of one label is not evidence of movement. Real
         // changes and longer interruptions are checked in frame().
@@ -253,6 +278,7 @@ final class Follow {
         int result=PartialGuide.NONE;
         if(base.other>=0||pixels==null)partial.reset();
         else result=partial.update(base,s,pixels,now);
+        pausePair(s,now);
         int turn=front.update(base,s,pixels,partial,issued,heldGrip,top,now);
         if(turn>=0){
             clear();anchorGrip=turn;partial.active=false;

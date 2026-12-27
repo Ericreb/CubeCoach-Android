@@ -7,8 +7,8 @@ android {
         applicationId 'dev.cubecoach.vision.lab'
         minSdk 26
         targetSdk 35
-        versionCode 12
-        versionName '0.9.0'
+        versionCode 13
+        versionName '0.10.0'
         externalNativeBuild { cmake { arguments '-DANDROID_STL=c++_static', '-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON' } }
     }
     externalNativeBuild { cmake { path file('src/main/cpp/CMakeLists.txt'); version '3.22.1' } }
