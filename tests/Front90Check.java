@@ -8,7 +8,7 @@ import static dev.cubecoach.vision.SightCheck.*;
 public final class Front90Check {
     private static final int W=240,H=320,SIDE=150;
     private static final int ALL=15;
-    private static final byte[] START=Puzzle.mixed(3,new Random(90));
+    static final byte[] START=Puzzle.mixed(3,new Random(90));
     private final Scan scan=new Scan(3);
     private final int face,roll,sign;
     private final Follow f;
@@ -19,7 +19,7 @@ public final class Front90Check {
 
     // Project a middle-depth edge directly onto its two physical facelets.
     // This intentionally doesn't call Witness or the new verifier.
-    private static int color(int face,int sx,int sy,boolean horizontal){
+    static int color(int face,int sx,int sy,boolean horizontal){
         for(int a=0;a<6;a++){
             int x=1,y=1,dot=0;
             for(int k=0;k<3;k++){
@@ -32,8 +32,11 @@ public final class Front90Check {
         throw new AssertionError("no edge");
     }
     private int[] frame(int angle,int mask){
-        int[] p=FlowCheck.frame(START,face,roll+drift+angle,120,160,SIDE);
-        double c=Math.cos(Math.toRadians(roll+drift)),s=Math.sin(Math.toRadians(roll+drift));
+        return render(face,roll+drift,angle,mask,ink);
+    }
+    static int[] render(int face,int body,int angle,int mask,int[] ink){
+        int[] p=FlowCheck.frame(START,face,body+angle,120,160,SIDE);
+        double c=Math.cos(Math.toRadians(body)),s=Math.sin(Math.toRadians(body));
         for(int j=0;j<H;j++)for(int i=0;i<W;i++){
             if(p[j*W+i]!=0xff503322)continue;
             double u=(c*(i-120)+s*(j-160))/SIDE,v=(c*(j-160)-s*(i-120))/SIDE;
@@ -153,7 +156,40 @@ public final class Front90Check {
         System.out.println("PASS "+tests+" F2 / whole-roll trials with midpoint pauses, plus "+
                 "7 controls covering a single edge, missing arcs, loss, reset, cover and reversal");
     }
+    // Keep a real turn and an identical whole-cube roll with a finger
+    // covering one corner at the endpoint. Test both rotations and F2.
+    static void partial13(){
+        int accepted=0,negative=0;
+        for(int dir:new int[]{1,-1})for(boolean half:new boolean[]{false,true}){
+            for(int mode=0;mode<4;mode++){
+                Front90Check a=new Front90Check(8,dir,0,half);
+                int goal=half?180:90;
+                for(int d=6;d<goal;d+=6){
+                    a.send(a.frame(dir*d,mode==1?0:ALL),1);
+                    check(a.count==0,"advanced mid-arc");
+                }
+                int[] frame=a.frame(dir*goal,ALL);
+                for(int j=92;j<128;j++)for(int i=52;i<88;i++)
+                    frame[j*W+i]=0xffd69570;
+                if(mode==2){
+                    for(int j=142;j<178;j++)for(int i=102;i<138;i++)
+                        frame[j*W+i]=0xffd69570;
+                }
+                if(mode==3)a.now+=550;
+                a.send(frame,18);
+                if(mode==0){
+                    check(a.count==1,"did not confirm occluded endpoint "+dir+"/"+goal);
+                    accepted++;
+                }else{
+                    check(a.count==0,"roll, hidden center or stale history counted");
+                    negative++;
+                }
+            }
+        }
+        System.out.println("PASS "+accepted+" partial endpoints, "+negative+" controls");
+    }
     public static void main(String[] args){
+        partial13();
         int total=0;
         for(int g=0;g<24;g++)for(int sign:new int[]{1,-1}){
             int angle=(g%3-1)*12;

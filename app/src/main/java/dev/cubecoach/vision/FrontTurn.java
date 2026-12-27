@@ -10,14 +10,17 @@ package dev.cubecoach.vision;
 final class FrontTurn {
     private int grip=-1,sign,width,height,span,peak,votes,goal,angle;
     private float roll,x,y;
-    private long start,last,seen,settling,connected;
+    private long start,last,seen,connected;
+    private long lastVote;
+    private int observedMillis;
+    private boolean partialEnd;
     private float coast;
     private boolean split,lowContrast;
     private final int[] colors=new int[8];
     // Separate histories per arc and per candidate body roll. Two bits
     // per edge. A single bright frame or a single edge cannot prove F.
     private final int[] first=new int[48],repeat=new int[6],pairs=new int[6];
-    private final byte[] target=new byte[9];
+    private final byte[] target=new byte[9],original=new byte[9];
     private boolean preview;
     void reset(){grip=-1;preview=false;}
     boolean pending(){
@@ -49,6 +52,7 @@ final class FrontTurn {
             return;
         int changed=0;
         for(int i=0;i<9;i++){
+            original[i]=s.cells[i];
             target[i]=b.tracker.after[b.move][Witness.index(g,i)];
             if(s.cells[i]!=target[i])changed++;
         }
@@ -109,7 +113,17 @@ final class FrontTurn {
             boolean strong=Integer.bitCount(a)>=3&&(a&(a>>1)&0x55)!=0;
             // Display can follow the measured angle before confirmation.
             if(strong||pairs[k]!=0&&Integer.bitCount(a)>=2)preview=true;
-            if(goal==90)split|=strong;
+            if(goal==90){
+                // A finger can cover one half of a corner as the other
+                // corner becomes visible. Require a real paired sample and
+                // repeated, differently colored samples from separate edges.
+                boolean distributed=false;
+                for(int i=0;i<8&&!strong;i++)if((a&(1<<i))!=0)
+                    for(int j=i+1;j<8;j++)if((i>>1)!=(j>>1)&&(a&(1<<j))!=0&&
+                            colors[i]!=colors[j]&&((pairs[k]&(1<<(i&~1)))!=0||
+                            (pairs[k]&(1<<(j&~1)))!=0))distributed=true;
+                split|=strong||distributed;
+            }
             else if(arc==1){
                 // Different fingers can obscure different edges. Require
                 // repeated halves on both arcs. The union must include
@@ -121,6 +135,36 @@ final class FrontTurn {
                         Integer.bitCount(both)>=3&&(both&(both>>1)&0x55)!=0;
             }
         }
+    }
+
+    // The rotating grid alone also matches a whole-cube roll. This gate
+    // is only used AFTER a stationary body was witnessed in the arc.
+    // Never invent a covered sticker or merge colors across frames.
+    private boolean partialTarget(Scan s,PartialGuide p){
+        if(lowContrast||!s.located||!s.aligned||s.solid||s.evidence<75||
+                p.visible<7||s.cells[4]!=target[4]||p.cells[4]!=target[4])return false;
+        int agree=0,changed=0;
+        for(int i=0;i<9;i++){
+            int a=p.cells[i],b=s.cells[i];
+            // A fingertip may be labelled orange by the center sampler.
+            // If the multi-patch reader abstains, that cell has no vote.
+            if(a<0)continue;
+            if(a!=target[i]||(b>=0&&b!=target[i]))return false;
+            if(b<0)continue;
+            agree++;
+            if(target[i]!=original[i])changed++;
+        }
+        return agree>=7&&changed>=3;
+    }
+    private boolean enoughSamples(long now,boolean partial){
+        if(votes==0||now<=lastVote||now-lastVote>95){
+            votes=observedMillis=0;
+            partialEnd=false;
+        }
+        if(votes>0)observedMillis+=(int)Math.min(50,now-lastVote);
+        lastVote=now;
+        partialEnd|=partial;
+        return ++votes>=(partialEnd?6:5)&&observedMillis>=(lowContrast?300:partialEnd?260:200);
     }
 
     int update(Sight b,Scan s,int[] pixels,PartialGuide visible,int issued,int held,int top,long now){
@@ -172,14 +216,14 @@ final class FrontTurn {
         }
         angle=step;peak=Math.max(peak,angle);
         if(!split)sampleArc(s,pixels,cx,cy);
-        // Require a fresh uninterrupted endpoint run, including agreement
-        // between both independent readers. Never count the 90° midpoint.
-        if(!split||!full||Math.abs(angle-goal)>12||!java.util.Arrays.equals(target,s.cells)){
+        // Keep the same motion and body proof for complete and partly
+        // occluded endpoints. A midpoint never votes for a half turn.
+        boolean exact=full&&java.util.Arrays.equals(target,s.cells);
+        if(!split||Math.abs(angle-goal)>12||(!exact&&!partialTarget(s,visible))){
             votes=0;return -1;
         }
         if(top>=0&&top!=Grip.world(grip,0))return cancel();
-        if(votes++==0)settling=now;
-        if(votes<5||now-settling<(lowContrast?300:200))return -1;
+        if(!enoughSamples(now,!exact))return -1;
         int result=grip;
         reset();
         return result;

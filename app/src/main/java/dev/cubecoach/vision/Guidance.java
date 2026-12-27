@@ -148,7 +148,13 @@ final class Guidance {
         phase=WAIT;
         // Sight may be collecting votes after a gap, even when the grid
         // detector already calls the picture stable. Give it first refusal.
-        if(front<0||!s.stable||!b.settled||f.frontPending()||f.flank!=null||
+        // A changing exposure can make raw RGB unstable even when Sight
+        // has settled on the identical nine labels for the expected F end.
+        // This can invite another view. It can never confirm a move.
+        boolean frontPattern=offered&&b.n==3&&anchor>=0&&anchor/4==b.move/3&&
+                front==anchor/4&&b.other<0&&b.settled&&!s.solid&&s.evidence>=75&&
+                Grip.matches(3,b.tracker.after[b.move],s.cells)==(1<<anchor);
+        if(front<0||(!s.stable&&!frontPattern)||!b.settled||f.frontPending()||f.flank!=null||
                 f.partial.masked||f.movement==Motion.MOVING){
             breakProof();return -1;
         }

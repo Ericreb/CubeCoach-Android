@@ -31,10 +31,12 @@ final class Practice extends FrameLayout {
     private final PlaneCue supplement=new PlaneCue();
     private boolean fading,detached,repaint,layerPreview;
     private long receiptUntil;
+    // Display hint only. Elapsed time can never vote or advance a step.
+    private long checkingSince=-1;
     private boolean halfReceipt;
     private int displayGrip=-1,displayEdge=-1;
     private float displayTilt,displayRoll;
-    private final TextView remaining,method,notation,verb,status,hint,comparison,confirm,back;
+    private final TextView remaining,method,notation,verb,status,hint,comparison,playback;
     private final ExecutorService executor=Executors.newSingleThreadExecutor();
     private final Handler ui=new Handler(Looper.getMainLooper());
     private final int n;
@@ -50,7 +52,7 @@ final class Practice extends FrameLayout {
     private int extra;
     private final Guidance guidance=new Guidance();
     private final LinearLayout card;
-    private boolean dialog,closed,failed,compared,comparing;
+    private boolean dialog,closed,failed,comparing;
     private String cameraError;
     private Future<?> job;
     private final int[][] choices=new int[6][];
@@ -68,10 +70,11 @@ final class Practice extends FrameLayout {
         addView(panel,bounds);
         panel.setPadding(d(12),d(7),d(12),d(11));
         LinearLayout line=host.add(panel,host.box(true),-1,34,0,0);
-        back=host.add(line,host.action("‹  录入",13,this::leave),58,-1,0,0);
-        TextView title=center(line,"实景跟练",16,WHITE,true,-1);
-        title.setShadowLayer(d(6),0,0,0xff000000);
-        TextView help=host.add(line,host.action("?",17,this::help),36,-1,0,0);
+        host.add(line,host.action("‹  录入",13,this::leave),58,-1,0,0);
+        if(wide)host.add(line,new View(host),0,-1,1,0);
+        else center(line,"实景跟练",16,WHITE,true,-1).setShadowLayer(d(6),0,0,0xff000000);
+        playback=host.add(line,host.action("3D 步骤",13,()->host.endGuide(state,true)),64,-1,0,4);
+        TextView help=host.add(line,host.action("?",17,this::help),36,-1,0,5);
         help.setContentDescription("跟练说明");
         LinearLayout bar=host.add(panel,host.box(true),-1,wide?86:small?90:Math.min(125,height/7),0,7);
         bar.setPadding(d(5),0,d(5),0);
@@ -92,15 +95,12 @@ final class Practice extends FrameLayout {
         card.setPadding(d(8),d(8),d(8),d(8));
         status=center(card,"正在计算还原路线",16,WHITE,true,25);
         hint=center(card,"保持一个面朝向后置镜头",13,MUTED,false,23);
-        comparison=host.add(card,host.action("整颗换面不计步",13,this::explain),-1,small?30:35,0,5);
-        host.style(comparison,0xff21384a,MINT);
-        LinearLayout actions=host.add(card,host.box(true),-1,small?36:43,0,7);
-        host.item(actions,"3D 步骤",14,()->host.endGuide(state,true),0);
-        confirm=host.add(actions,host.action("手动确认",14,this::action),0,-1,1.28f,6);
+        // The camera overlay contains no tap-to-advance or route controls.
+        comparison=center(card,"",13,MINT,false,22);
         if(saved!=null){
             path=saved.getIntArray("guidePath");idx=saved.getInt("guideIndex");
             initial=saved.getInt("guideGrip",initial);
-            compared=saved.getBoolean("compared");extra=saved.getInt("extra");
+            extra=saved.getInt("extra");
         }
         preview(initial<0?8:initial,0);
         if(path==null)solve();
@@ -108,7 +108,7 @@ final class Practice extends FrameLayout {
     }
     void save(Bundle b){
         b.putByteArray("guide",state);b.putIntArray("guidePath",path);b.putInt("guideIndex",idx);
-        b.putInt("extra",extra);b.putInt("guideGrip",grip);b.putBoolean("compared",compared);
+        b.putInt("extra",extra);b.putInt("guideGrip",grip);
     }
     private TextView center(LinearLayout parent,String msg,int sp,int color,boolean bold,int height){
         boolean row=parent.getOrientation()==LinearLayout.HORIZONTAL;
@@ -132,7 +132,7 @@ final class Practice extends FrameLayout {
         if(job!=null)job.cancel(true);
         final int ticket=++serial;
         final byte[] input=state.clone();
-        path=null;idx=0;failed=false;routes=null;follow=null;sight=null;extra=0;compared=false;comparing=false;
+        path=null;idx=0;failed=false;routes=null;follow=null;sight=null;extra=0;comparing=false;
         clearReading();preview(grip,0);update();
         job=executor.submit(()->{
             int[] primary=Puzzle.solve(n,input);
@@ -158,14 +158,14 @@ final class Practice extends FrameLayout {
         if(job!=null)job.cancel(true);
         final int ticket=++serial;
         Arrays.fill(choices,null);Arrays.fill(searched,false);
-        if(idx!=0||compared)routes=null;
+        if(idx!=0)routes=null;
         sight=left()>0?Sight.start(n,state,path,idx):null;
         follow=sight==null?null:new Follow(sight);
         clearReading();
         preview(grip,0);update();
         // Compare the six starts just once, while the user is exploring.
         // Never make the primary instruction jump during hand movement.
-        if(idx!=0||left()<=1||compared)return;
+        if(idx!=0||left()<=1||n!=3)return;
         if(bank!=null){
             System.arraycopy(bank,0,choices,0,6);
             Arrays.fill(searched,true);return;
@@ -196,6 +196,7 @@ final class Practice extends FrameLayout {
     void leave(){host.endGuide(state,false);}
     private void clearReading(){
         layerPreview=false;
+        checkingSince=-1;
         repaint=fading=detached=false;guidance.reset();supplement.reset();lens.forget();scan.reset();shown=-1;mode=SEEK;other=-1;topCount=0;lastTop=-1;
         mainQuad=adjacentQuad=null;
         if(follow!=null){follow.reset();follow.anchorGrip=grip;}
@@ -313,7 +314,7 @@ final class Practice extends FrameLayout {
         if(sight.cue>=0||accepted)routes=null;
         mode=sight.phase;shown=sight.cue;
         // Keep the last mismatch internally to request its witness view.
-        // Its correction and replan control expire with the supporting frame.
+        // Its correction cue expires with the supporting frame.
         other=mode==FIX?sight.other:-1;
         boolean measured=track(follow.flank,accepted,pixels);
         if(sight.pose>=0)grip=sight.pose;
@@ -364,7 +365,6 @@ final class Practice extends FrameLayout {
     private String measure(){
         if(path==null)return failed?"未找到":"计算中";
         if(left()==0)return "完成";
-        if(compared)return "自选起手";
         return n==2||path.length<=8?"最短解":extra>0?"少换面 +"+extra+"步":"少换面";
     }
     private void update(){
@@ -376,7 +376,18 @@ final class Practice extends FrameLayout {
         boolean wait=guidance.phase==Guidance.WAIT;
         boolean confirmView=guidance.offered&&!ready&&!fading;
         int target=guidance.center;
+        long now=SystemClock.elapsedRealtime();
+        boolean midpoint=layerPreview&&follow.front.midpoint();
+        if(!confirmView||midpoint||swap||target>=0||cameraError!=null||dialog)checkingSince=-1;
+        else if(checkingSince<0)checkingSince=now;
+        // Only suggest a new view on a stalled front twist. A finger over
+        // an ordinary row/column, or a moving cube, isn't a regrip request.
+        boolean suggestSide=checkingSince>=0&&now-checkingSince>=700&&n==3&&
+                follow!=null&&follow.heldGrip>=0&&next()/3==follow.heldGrip/4&&
+                scan.located&&!scan.oblique&&scan.cells[4]==follow.heldGrip/4&&
+                follow.movement!=Motion.MOVING&&!follow.front.pending();
         set(remaining,path==null?"···":left()+" 步");
+        set(playback,done?"回首页":"3D 步骤");
         set(method,measure());
         set(notation,done?"✓":swap?"整颗":label>=0?code(label):"—");
         set(verb,done?"已还原":swap?"换面":label>=0?motion(label):
@@ -390,20 +401,24 @@ final class Practice extends FrameLayout {
         else if(swap){
             primary=PivotArrow.LABEL[guidance.edge]+"  90°";
             String face=target>=0?COLORS[target]+"色中心":"相邻面";
-            secondary=guidance.reason()+" · "+face+"朝镜头，别拧层";
+            secondary=guidance.checkingTurn()?"核对上一步 · 也可让其他邻面入镜":
+                    guidance.reason()+" · "+face+"朝镜头，别拧层";
         }else if(fading){
             primary=motion(label)+(label%3==1?"  180°":"  90°");
-            secondary="暂时遮挡 · 已拧过就停一下";
-        }else if(layerPreview&&follow.front.midpoint()){
+            secondary="拧过就稍停，别重复拧";
+        }else if(midpoint){
             primary="正面半圈 · 已转约 90°";
             secondary="沿刚才的方向再转 90°，转完稍停";
         }else if(wait&&guidance.indistinguishable){
-            primary="仅看单面无法分清转法";
-            secondary="若已按箭头拧好，点「手动确认」";
+            primary="单面图案无法区分转向";
+            secondary="别重复拧 · 若换面仍分不清，请重新录入";
+        }else if(suggestSide){
+            primary="已拧好就别重复拧";
+            secondary="可翻整颗，让任一邻面朝镜头继续核对";
         }else if(wait){
             primary=confirmView?"正在核对动作":"正在确定朝向";
-            secondary=guidance.waitingForGrid?"保持这面朝镜头，露出被挡的格子":
-                    confirmView?"稍停一下，不用重复拧":"稍停一下，等下一个箭头";
+            secondary=confirmView?"稍停一下，不用重复拧":
+                    guidance.waitingForGrid?"让完整一面入镜":"稍停一下，等下一个箭头";
         }else if(wrong&&ready){
             boolean same=next()/3==other/3;
             primary=(half?"半圈还差 ":same?"调整 · ":"先转回 · ")+motion(shown)+(shown%3==1?" 180°":" 90°");
@@ -414,7 +429,7 @@ final class Practice extends FrameLayout {
                 primary="图案与记录不符";secondary="先别拧层 · 让完整一面入镜";
             }else if(target>=0){
                 primary="让"+COLORS[target]+"色中心朝向镜头";
-                secondary=guidance.checkingTurn()?"核对上一步 · 只翻整颗，别拧层":"只翻整颗 · 不拧层";
+                secondary=guidance.checkingTurn()?"核对上一步 · 也可翻到其他邻面":"只翻整颗 · 不拧层";
             }else{
                 primary="让一个完整的面朝向镜头";
                 secondary=confirmView?"正在核对 · 别重复拧":"先别拧层，等箭头出现";
@@ -425,7 +440,7 @@ final class Practice extends FrameLayout {
         }
         // A receipt never delays the following arrow or masks a warning.
         if(!done&&cameraError==null&&!failed&&path!=null&&!wrong&&!swap&&!fading&&
-                !confirmView&&mode!=CONFLICT&&target<0&&SystemClock.elapsedRealtime()<receiptUntil){
+                !confirmView&&mode!=CONFLICT&&target<0&&now<receiptUntil){
             String receipt=halfReceipt?"上一步半圈已确认":"上一步已确认";
             if(!ready)primary=receipt+"  ✓";
             secondary=ready?receipt+" · 按新箭头继续":"保持当前握法，等新箭头";
@@ -434,8 +449,8 @@ final class Practice extends FrameLayout {
         status.setTextColor(swap?PivotArrow.SKY:wrong||cameraError!=null||failed?GOLD:done?MINT:WHITE);
         set(hint,secondary);
         offer=-1;
-        String info="整颗换面不计步  ·  了解计步";
-        if(ready&&!fading&&!wrong&&idx==0&&!compared&&n==3&&grip>=0){
+        String info="";
+        if(ready&&!fading&&!wrong&&idx==0&&n==3&&grip>=0){
             int front=grip/4;
             if(next()/3==front)info="推荐从正面开始  ·  "+left()+" 步";
             else if(left()==1)info="只需转一层  ·  换面不增加步数";
@@ -443,58 +458,37 @@ final class Practice extends FrameLayout {
             else if(choices[front]==null)info="沿用当前路线  ·  换握不计步";
             else{
                 offer=front;
-                int len=choices[front].length,diff=len-left();
-                info="先转"+turnName(front)+" "+len+" 步  ·  "+
-                    (diff==0?"同样长":diff>0?"多 "+diff+" 步":"少 "+(-diff)+" 步")+"  ›";
+                int len=choices[offer].length,diff=len-left();
+                info="若先转"+turnName(offer)+"需 "+len+" 步  ·  "+
+                    (diff==0?"同样长":diff>0?"多 "+diff+" 步":"少 "+(-diff)+" 步");
             }
         }
         set(comparison,info);
-        comparison.setVisibility(ready&&idx==0&&!wrong&&!fading?VISIBLE:GONE);
-        set(confirm,done?"完成":wrong&&!half?"核对并重算":"手动确认");
-        host.enabled(confirm,done||left()>0&&!swap&&!fading&&!half&&guidance.offered&&
-                (wrong||mode!=PIVOT&&sight.tracker.armed&&sight.other<0));
-        if(confirm.isSelected()!=done||confirm.getTag()==null){
-            confirm.setSelected(done);confirm.setTag("styled");host.selected(confirm,done);
-        }
+        comparison.setVisibility(info.isEmpty()?GONE:VISIBLE);
         lens.invalidate();
     }
-    private void prompt(String title,String message,String yes,Runnable action){
-        if(dialog||closed)return;
-        dialog=true;
-        AlertDialog.Builder builder=new AlertDialog.Builder(host).setTitle(title).setMessage(message);
-        if(action!=null)builder.setNegativeButton("取消",null);
-        builder.setPositiveButton(yes,(d,i)->{if(!closed&&action!=null)action.run();})
-            .setOnDismissListener(d->{dialog=false;if(!closed){clearReading();update();}}).show();
-    }
-    private void action(){
-        if(left()==0){host.endGuide(state,true);return;}
-        if(left()<0||sight==null)return;
-        if(other>=0){
-            final int actual=other;
-            String what=n==3?"移动了"+COLORS[actual/3]+"心面":"按上次握法移动了"+turnName(actual/3)+"（或等效转法）";
-            prompt("按当前实物重算？","画面符合"+what+"，"+Puzzle.action(actual)+"。请确认刚才只拧了一次外层。\n\n确认后会按新局面计算，剩余步数可能增减。若连续拧了多步，请返回重新扫描。","确认并重算",()->{
-                Puzzle.turn(n,state,actual);solve();
-            });return;
-        }
-        int m=next();
-        if(!guidance.offered||guidance.phase==Guidance.SWITCH)return;
-        String action=Puzzle.action(m);
-        prompt("手动记下这一步？","请确认已按上次箭头转过"+turnName(m/3)+"，"+action+"。\n\n只翻转整颗时请取消。手动确认会跳过这一步的镜头核对。","确实已转",()->advance());
-    }
-    private void explain(){
-        if(offer<0){
-            prompt("步数怎样计算？","转一层 90° 或 180° 都算一步。整颗换面只改变箭头和字母，主路线不变。三阶长路线按起手握法尽量减少换面，最多比候选里最短的多拧两步。\n\n开头会尝试让眼前这面先转，单独显示找到的路线。约束第一步可能要多走几步。点按可以比较并采用其他起手。\n\n默认路线中，二阶和三阶 8 步以内使用最短解。其余显示已找到的步数，不保证最短。","知道了",null);return;
-        }
-        final int[] plan=choices[offer];
-        final int was=left(),f=offer;
-        String why=plan.length>was?"限定先转这个面，这条路线需要多 "+(plan.length-was)+" 步。":
-            plan.length<was?"比较不同起手时，搜索到了更短的路线。":"两条路线长度相同，可以选顺手的。";
-        prompt("先转"+turnName(f)+"？","当前路线 "+was+" 步。先转"+turnName(f)+" "+Puzzle.action(plan[0])+"，找到 "+plan.length+" 步的路线。\n\n"+why+"整颗翻转本身不计步。","改走 "+plan.length+" 步",()->{
-            path=plan;compared=true;idx=0;prepare();
-        });
-    }
     private void help(){
-        prompt("用后置镜头跟练","按手机画面看方向。后置镜头对着魔方，让一个面完整入镜。小魔方跟随握法。三阶正面转动时，如果能看清后层边角，小魔方还会预览正在转的那一层。以剩余步数变化为确认。\n\n蓝色宽箭头 · 整颗换面\n握住所有层，整颗一起转。例如箭头向左，就把眼前这一面往屏幕左边送，让右侧面转到镜头前。换面不计步，等绿色箭头出现再拧。\n\n绿色箭头 · 只拧一层\nU 上、R 右、F 前、D 下、L 左。′ 表示从这一层正对着看逆时针转，2 表示半圈。转好停一下，别重复拧。\n\n手指暂时遮挡时，保持当前朝向，露出格子即可。转好后等镜头核对，别重复拧。只有要转的层看不见或当前图案分不清动作、朝向时，才需要换面。自然露出的侧面也能辅助核对。\n\n只拧错一步时可跟提示退回或重新计算。连续误拧多步请重新录入。点监测条可查看相机、分析、姿态和绘制帧率。","继续",null);
+        if(dialog||closed)return;
+        dialog=true;checkingSince=-1;
+        new AlertDialog.Builder(host).setTitle("用后置镜头跟练")
+            .setMessage("看手机画面，跟着箭头转。相机自动核对，剩余步数减少后再拧下一步。\n\n"+
+                "绿色箭头 · 只拧标出的层\nU 上、R 右、F 前、D 下、L 左。′ 表示正对这层逆时针转，2 表示半圈。90° 和 180° 各算一步。\n\n"+
+                "蓝色箭头 · 整颗换面\n握住全部层一起翻，不计步。箭头给出推荐方向。你也可以自由换面，看清新握法后指引会跟着调整。\n\n"+
+                "核对中 · 别重复拧\n正面转完后，如果还在核对，可以直接让任一邻面朝镜头。看到新箭头就从当前握法继续，无需翻回来。\n\n"+
+                "只拧错一步时，按纠正箭头调整。连续误拧多步，或二阶换面后仍分不清转向，请返回重新录入。\n\n"+
+                "起手步数仅供比较。三阶长路线会尽量减少换面，最多比找到的最短路线多两步。点监测条可查看帧率。")
+            .setPositiveButton("关闭",null)
+            .setOnDismissListener(d->{
+                dialog=false;
+                // Clear stale motion samples, but keep a previously shown
+                // instruction eligible for verification on fresh frames.
+                if(!closed){
+                    boolean offered=guidance.offered;
+                    clearReading();
+                    if(offered&&sight!=null){guidance.offered=true;sight.tracker.armed=true;}
+                    update();
+                }
+            }).show();
     }
 
     private final class Lens extends View {

@@ -83,7 +83,7 @@ public final class FrameTest extends Instrumentation {
         boolean fieldCase=params.containsKey("field");
         for(int i=0;i<54;i++)cube[i]=(byte)(fieldCase?"WRGYOB".indexOf(FIELD.charAt(i)):
             "URFDLB".indexOf((longer?LONG:SIX).charAt(i)));
-        Intent intent=new Intent(Intent.ACTION_MAIN).setClassName(PKG+".lab",PKG+".InputActivity")
+        Intent intent=new Intent(Intent.ACTION_MAIN).setClassName(PKG+".auto",PKG+".InputActivity")
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TASK)
             .putExtra("camera",false).putExtra("n",3).putExtra("cube",cube.clone());
         a=startActivitySync(intent);waitForIdleSync();
@@ -226,7 +226,8 @@ public final class FrameTest extends Instrumentation {
             if((Integer)get(g,"phase")!=2)return;
             target[0]=(Integer)get(g,"edge");target[1]=(Integer)get(g,"center");
             check((Integer)get(guide,"shown")==-1,"layer cue during pivot");
-            check(!( (TextView)get(guide,"confirm")).isEnabled(),"manual advance during pivot");
+            for(java.lang.reflect.Field field:guide.getClass().getDeclaredFields())
+                check(!field.getName().equals("confirm"),"manual advance still present");
             check(text("status").contains("整颗"),"missing whole-cube label");
             check(Arrays.equals((byte[])get(guide,"state"),cube),"state changed on regrip");
             seen[0]=true;
