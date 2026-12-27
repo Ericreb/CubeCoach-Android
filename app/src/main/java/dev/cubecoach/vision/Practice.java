@@ -29,7 +29,9 @@ final class Practice extends FrameLayout {
     private float[] mainQuad,adjacentQuad;
     private final VisualPose visual=new VisualPose();
     private final PlaneCue supplement=new PlaneCue();
-    private boolean fading,detached,repaint;
+    private boolean fading,detached,repaint,layerPreview;
+    private long receiptUntil;
+    private boolean halfReceipt;
     private int displayGrip=-1,displayEdge=-1;
     private float displayTilt,displayRoll;
     private final TextView remaining,method,notation,verb,status,hint,comparison,confirm,back;
@@ -185,18 +187,23 @@ final class Practice extends FrameLayout {
     private void advance(){
         if(left()<=0)return;
         int m=next();
+        halfReceipt=m%3==1;
+        receiptUntil=SystemClock.elapsedRealtime()+650;
         Puzzle.turn(n,state,m);idx++;
         performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);prepare();
     }
     int[] remainingPath(){return path==null?null:Arrays.copyOfRange(path,idx,path.length);}
     void leave(){host.endGuide(state,false);}
     private void clearReading(){
+        layerPreview=false;
         repaint=fading=detached=false;guidance.reset();supplement.reset();lens.forget();scan.reset();shown=-1;mode=SEEK;other=-1;topCount=0;lastTop=-1;
         mainQuad=adjacentQuad=null;
         if(follow!=null){follow.reset();follow.anchorGrip=grip;}
     }
     void pause(){
-        lens.image=null;metrics.reset();visual.reset();clearReading();update();
+        lens.image=null;metrics.reset();visual.reset();receiptUntil=0;
+        if(layerPreview)model.track(n,state,follow.heldGrip,follow.front.bodyRoll(),-1,0);
+        clearReading();update();
     }
     void error(String message){
         cameraError=message;pause();
@@ -211,7 +218,21 @@ final class Practice extends FrameLayout {
         mainQuad=adjacentQuad=null;
         int g=-1,e=-1;boolean exact=false;
         float angle=scan.roll,tilt=0;
-        byte[] displayed=other>=0&&!accepted?sight.tracker.after[other]:state;
+        // A witnessed moving layer should not roll the entire model.
+        // Suppress the display-only projected cue during the preview.
+        if(n==3&&!accepted&&other<0&&follow!=null&&follow.front.preview()){
+            if(!layerPreview){visual.reset();supplement.reset();}
+            layerPreview=true;
+            model.frontLayer(n,state,follow.heldGrip,follow.front.bodyRoll(),follow.front.radians());
+            metrics.layer(follow.front.radians(),follow.front.fresh());
+            return follow.front.fresh();
+        }
+        if(layerPreview){layerPreview=false;visual.reset();}
+        // At acceptance the live pixels already show the updated stickers.
+        // Fitting them against the old state would rotate the thumbnail
+        // a second time on the transition to the next step.
+        byte[] displayed=accepted?sight.tracker.after[sight.move]:
+                other>=0?sight.tracker.after[other]:state;
         boolean fitted=n==3&&visual.registered(scan,pixels,displayed,f,SystemClock.elapsedRealtime());
         if(f!=null||scan.edge>=0){
             int rawEdge=f==null?scan.edge:f.edge;
@@ -298,7 +319,7 @@ final class Practice extends FrameLayout {
         if(sight.pose>=0)grip=sight.pose;
         // Only re-display an already armed step. This separate reading is
         // never sent to the confirmation voter or the solver.
-        int again=supplement.read(sight,visual,pixels,scan,now);
+        int again=layerPreview?-1:supplement.read(sight,visual,pixels,scan,now);
         boolean candidate=!accepted&&again>=0&&shown<0;
         if(!accepted)shown=guidance.present(follow,scan,candidate?again:shown,
                 candidate?supplement.grip:sight.pose,candidate,
@@ -373,6 +394,9 @@ final class Practice extends FrameLayout {
         }else if(fading){
             primary=motion(label)+(label%3==1?"  180°":"  90°");
             secondary="暂时遮挡 · 已拧过就停一下";
+        }else if(layerPreview&&follow.front.midpoint()){
+            primary="正面半圈 · 已转约 90°";
+            secondary="沿刚才的方向再转 90°，转完稍停";
         }else if(wait&&guidance.indistinguishable){
             primary="仅看单面无法分清转法";
             secondary="若已按箭头拧好，点「手动确认」";
@@ -398,6 +422,13 @@ final class Practice extends FrameLayout {
         }else{
             primary=motion(shown)+(shown%3==1?"  180°":"  90°");
             secondary="只拧标出的层 · 停稳后自动核对";
+        }
+        // A receipt never delays the following arrow or masks a warning.
+        if(!done&&cameraError==null&&!failed&&path!=null&&!wrong&&!swap&&!fading&&
+                !confirmView&&mode!=CONFLICT&&target<0&&SystemClock.elapsedRealtime()<receiptUntil){
+            String receipt=halfReceipt?"上一步半圈已确认":"上一步已确认";
+            if(!ready)primary=receipt+"  ✓";
+            secondary=ready?receipt+" · 按新箭头继续":"保持当前握法，等新箭头";
         }
         set(status,primary);
         status.setTextColor(swap?PivotArrow.SKY:wrong||cameraError!=null||failed?GOLD:done?MINT:WHITE);
@@ -463,7 +494,7 @@ final class Practice extends FrameLayout {
         });
     }
     private void help(){
-        prompt("用后置镜头跟练","按手机画面看方向。后置镜头对着魔方，让一个面完整入镜。上方小魔方按已确认的颜色跟随握法。\n\n蓝色宽箭头 · 整颗换面\n握住所有层，整颗一起转。例如箭头向左，就把眼前这一面往屏幕左边送，让右侧面转到镜头前。换面不计步，等绿色箭头出现再拧。\n\n绿色箭头 · 只拧一层\nU 上、R 右、F 前、D 下、L 左。′ 表示从这一层正对着看逆时针转，2 表示半圈。转好停一下，别重复拧。\n\n手指暂时遮挡时，保持当前朝向，露出格子即可。转好后等镜头核对，别重复拧。只有要转的层看不见或当前图案分不清动作、朝向时，才需要换面。自然露出的侧面也能辅助核对。\n\n只拧错一步时可跟提示退回或重新计算。连续误拧多步请重新录入。点监测条可查看相机、分析、姿态和绘制帧率。","继续",null);
+        prompt("用后置镜头跟练","按手机画面看方向。后置镜头对着魔方，让一个面完整入镜。小魔方跟随握法。三阶正面转动时，如果能看清后层边角，小魔方还会预览正在转的那一层。以剩余步数变化为确认。\n\n蓝色宽箭头 · 整颗换面\n握住所有层，整颗一起转。例如箭头向左，就把眼前这一面往屏幕左边送，让右侧面转到镜头前。换面不计步，等绿色箭头出现再拧。\n\n绿色箭头 · 只拧一层\nU 上、R 右、F 前、D 下、L 左。′ 表示从这一层正对着看逆时针转，2 表示半圈。转好停一下，别重复拧。\n\n手指暂时遮挡时，保持当前朝向，露出格子即可。转好后等镜头核对，别重复拧。只有要转的层看不见或当前图案分不清动作、朝向时，才需要换面。自然露出的侧面也能辅助核对。\n\n只拧错一步时可跟提示退回或重新计算。连续误拧多步请重新录入。点监测条可查看相机、分析、姿态和绘制帧率。","继续",null);
     }
 
     private final class Lens extends View {

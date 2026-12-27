@@ -13,6 +13,11 @@ final class MetricsBar extends TextView {
     private int sensor=-1;
     private String poseInfo="",fitInfo="";
     private int requested;
+    void layer(float radians,boolean fresh){
+        if(System.nanoTime()-refresh<185_000_000L)return;
+        fitInfo="";
+        poseInfo=fresh?"转层 "+Math.round(Math.abs(Math.toDegrees(radians)))+"°":"转层待核";
+    }
     void pose(VisualPose v){
         if(System.nanoTime()-refresh<185_000_000L)return;
         fitInfo=v.source==VisualPose.MODEL?"  匹配 "+v.model.points+" 格  得分 "+v.model.confidence+"  "+millis(v.model.nanos):"";

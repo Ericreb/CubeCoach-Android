@@ -12,7 +12,8 @@ final class Follow {
     final PartialGuide partial=new PartialGuide();
     private final Witness witness=new Witness();
     private final Motion motion=new Motion();
-    private final FrontTurn front=new FrontTurn();
+    final FrontTurn front=new FrontTurn();
+    private final FrontHold still=new FrontHold();
     int edge=-1, glimpse=-1, movement;
     boolean checking,more,orient;
     // Raw geometry comes from flank, or the native Scan when flank is null.
@@ -45,7 +46,7 @@ final class Follow {
         clearPair();anchorGrip=-1;pausedAt=-1;
         heldCue=heldGrip=heldEdge=issued=-1;
         holdUntil=lastView=0;verifying=uncertain=false;
-        motion.reset();base.resetVotes();partial.reset();front.reset();
+        motion.reset();base.resetVotes();partial.reset();front.reset();still.reset();
     }
     private void clearPair(){
         flank=null;pairGrip=pairEdge=-1;pairResult=Witness.UNKNOWN;swapped=false;
@@ -174,6 +175,7 @@ final class Follow {
         fromFlat=pairGrip<0;
         lastSize=s.side;lastX=s.x+s.side*.5f;lastY=s.y+s.side*.5f;lastRoll=s.roll;
         uncertain=false;
+        still.lock(base,s,partial,heldGrip,now);
     }
     private boolean departed(Scan s,long now){
         if(now<lastView||now-lastView>HOLD_MS)return true;
@@ -210,6 +212,13 @@ final class Follow {
             return accepted;
         }
         if(issued>=0&&departed(s,now))uncertain=true;
+        // A short out-and-back tilt can make a camera-relative F look
+        // ambiguous even though we still see the original nine stickers.
+        if(still.same(this,s,top,now)&&(uncertain||checking)&&issued>=6&&issued<=8){
+            cue(heldGrip,base.move,Witness.edge(base,heldGrip));
+            remember(s,now);
+            return false;
+        }
         if(base.cue>=0&&base.phase==GUIDE){
             // F2 -> B2 -> U2 can describe ONE world move. After possible
             // motion, re-issuing from a different flat view is safe only

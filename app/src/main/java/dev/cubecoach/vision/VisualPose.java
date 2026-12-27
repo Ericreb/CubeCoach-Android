@@ -18,7 +18,9 @@ final class VisualPose {
     int grip=-1,source=LOST,points;
     float degrees;
     boolean moved;
-    private static final float Q=1.57079633f;
+    boolean canPredict(){
+        return source==PAIR||source==MODEL&&model.confidence>=78&&model.points>=6;
+    }
 
     void reset(){model.reset();input=last=anchor=-1;foldTime=-1000;proposed=grip=-1;count=source=points=0;moved=false;}
     private static float limit(float v,float n){return Math.max(-n,Math.min(n,v));}
@@ -54,17 +56,42 @@ final class VisualPose {
         return true;
     }
 
+    // Close to head-on, the sticker centers alone constrain tilt poorly.
+    // Use divergence of the opposite grid lines as a second measurement,
+    // only on a consistent, nearly frontal grid. Never modify model.fit,
+    // which is also used to project a cue back onto camera pixels.
+    private float[] refineDisplay(Scan s){
+        Optics o=s.optics;
+        if(s.oblique||s.edge>=0||!s.located||s.quality<8||o==null||!o.edges||
+                model.grip/4!=s.cells[4]||model.fit[15]<1)return model.fit;
+        float[] l=o.lines;
+        if(l[3]<=0||l[4]<=0||Math.abs(l[2])>=.089f)return model.fit;
+        int g=model.grip;
+        float front=0;
+        for(int i=0;i<3;i++)front+=Puzzle.AX[g/4][i]*model.fit[6+i];
+        if(front<.91f)return model.fit;
+        faceBasis(g/4,g&3,0,false,candidate);
+        tilt(candidate,l[0],-l[1]);
+        spin(candidate,s.roll+l[2]);
+        if(separation(candidate,model.fit)>.37f)return model.fit;
+        float weight=Math.min(.52f,(front-.91f)*8);
+        quaternion(model.fit,q0);quaternion(candidate,q1);
+        interpolate(q0,q1,weight,candidate);
+        return candidate;
+    }
+
     boolean registered(Scan s,int[] pixels,byte[] state,Flank f,long now){
         long start=System.nanoTime();
         boolean ok=model.update(s,pixels,state,f,now);
         model.nanos=System.nanoTime()-start;
         if(!ok)return false;
-        float gap=grip<0?0:separation(model.fit,basis);
+        float[] pose=refineDisplay(s);
+        float gap=grip<0?0:separation(pose,basis);
         moved=gap>.32f;
-        if(grip<0||now-last>260)System.arraycopy(model.fit,0,basis,0,9);
+        if(grip<0||now-last>260)System.arraycopy(pose,0,basis,0,9);
         else{
-            quaternion(basis,q0);quaternion(model.fit,q1);
-            interpolate(q0,q1,gap<.025f?.36f:gap<.10f?.69f:.88f,basis);
+            quaternion(basis,q0);quaternion(pose,q1);
+            interpolate(q0,q1,gap<.025f?.36f:gap<.10f?.81f:.94f,basis);
         }
         points=model.points;grip=model.grip;last=input=anchor=now;
         source=MODEL;count=0;proposed=-1;measure();return true;

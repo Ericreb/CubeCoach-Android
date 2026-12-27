@@ -53,13 +53,14 @@ public final class Front90Check {
             pending|=f.frontPending();
         }
     }
-    Front90Check(int g,int dir,int angle){
+    Front90Check(int g,int dir,int angle){this(g,dir,angle,false);}
+    private Front90Check(int g,int dir,int angle,boolean half){
         scan.follow=true;
         face=g/4;roll=90*(g&3)+angle;sign=dir;
         for(int i=0;i<8;i++)ink[i]=color(face,(i&2)==0?-1:1,(i&4)==0?-1:1,(i&1)==0);
-        f=new Follow(new Sight(3,START,face*3+(dir==1?0:2)));
+        f=new Follow(new Sight(3,START,face*3+(half?1:dir==1?0:2)));
         send(frame(0,ALL),14);
-        check(count==0&&f.base.cue==(dir==1?6:8),"no F cue "+g+" "+f.base.cue);
+        check(count==0&&f.base.cue==(half?7:dir==1?6:8),"no F cue "+g+" "+f.base.cue);
     }
     private void spin(int mask){
         for(int a=6;a<90;a+=6)send(frame(sign*a,mask),1);
@@ -106,6 +107,51 @@ public final class Front90Check {
         for(int d=90;d<=180;d+=6)a.send(a.frame(d,ALL),1);
         a.send(a.frame(180,ALL),14);
         check(a.count==0,"overshot to 180");
+    }
+    // A real F2 in either direction, vs. exactly the same front pixels
+    // rolled as a whole. One independently witnessed arc is insufficient.
+    static void halves(){
+        int tests=0;
+        for(int g=0;g<24;g++)for(int dir:new int[]{-1,1}){
+            int bias=(g%3-1)*12;
+            for(int mode=0;mode<2;mode++){
+                Front90Check a=new Front90Check(g,dir,bias,true);
+                boolean midpoint=false;
+                for(int angle=6;angle<180;angle+=6){
+                    a.send(a.frame(dir*angle,mode==0?ALL:0),angle==90?11:1);
+                    check(a.count==0,"F2 advanced at "+angle);
+                    if(angle==90)midpoint=a.f.front.midpoint();
+                    if(a.f.front.preview()){
+                        check(mode==0&&Math.abs(Math.toDegrees(a.f.front.radians())-dir*angle)<14,
+                                "wrong partial layer");
+                    }
+                }
+                a.send(a.frame(dir*180,ALL),14);
+                check(a.count==(mode==0?1:0),"F2 grip="+g+" dir="+dir+" rollOnly="+(mode==1));
+                if(mode==0)check(midpoint&&a.f.base.pose==g,"F2 failed to preserve body grip");
+                tests++;
+            }
+        }
+        for(int mode=0;mode<7;mode++){
+            Front90Check a=new Front90Check(8,1,0,true);
+            for(int d=6;d<180;d+=6){
+                int mask=mode==0?1:mode==1&&d<90||mode==2&&d>=90?0:ALL;
+                if(d==90){
+                    if(mode==3)a.now+=600;
+                    if(mode==4)a.f.reset();
+                    if(mode==5)a.send(new int[W*H],8);
+                    if(mode==6){
+                        for(int d2=84;d2>=0;d2-=6)a.send(a.frame(d2,ALL),1);
+                        break;
+                    }
+                }
+                a.send(a.frame(d,mask),1);
+            }
+            a.send(a.frame(mode==6?0:180,ALL),16);
+            check(a.count==0,"F2 false positive mode="+mode);
+        }
+        System.out.println("PASS "+tests+" F2 / whole-roll trials with midpoint pauses, plus "+
+                "7 controls covering a single edge, missing arcs, loss, reset, cover and reversal");
     }
     public static void main(String[] args){
         int total=0;

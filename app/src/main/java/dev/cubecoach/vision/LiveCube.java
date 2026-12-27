@@ -25,6 +25,7 @@ final class LiveCube extends View {
     private final float[] camera=new float[9],target=new float[9],spin=new float[9];
     private final float[] q0=new float[4],q1=new float[4],pt=new float[3],v=new float[3],p=new float[3];
     private final ModelPose tracking=new ModelPose();
+    private final ModelPose.Layer layer=new ModelPose.Layer();
     private final ModelPose.Meter draws=new ModelPose.Meter();
     private final int[] diagonal=new int[3];
     private final byte[] colors=new byte[54],preview=new byte[9];
@@ -35,16 +36,17 @@ final class LiveCube extends View {
     private float roll,cx,cy,scale,progress,lift;
     private long orbitStart=-1,twistStart;
     private boolean stored,hasLive,released,frontVisible,measured;
-    private final Tile frame=new Tile();
-    private final float[] liveMatrix=new float[9];
-    private boolean overrideBasis;
+    private final Tile frame=new Tile(),cut=new Tile();
     void followPose(int order,byte[] state,VisualPose v,byte[] live,boolean saved){
-        if(v.grip<0||v.source==VisualPose.LOST)return;
-        System.arraycopy(v.basis,0,liveMatrix,0,9);
-        // Live tracking uses camera orientation, including a square head-on view.
-        overrideBasis=true;
-        try{track(order,state,v.grip,0,-1,0,live,saved);}
-        finally{overrideBasis=false;}
+        if(v.grip<0||v.grip>=24||v.source==VisualPose.LOST)return;
+        display(order,state,v.grip/4,live,v.grip&3,saved,0,-1,true,0,v,Float.NaN);
+    }
+    /** A measured twist about a held axis. Do not rotate the body a second
+     * time in response to the moving sticker pattern. The next ordinary
+     * observation automatically clears this preview. */
+    void frontLayer(int order,byte[] state,int grip,float baselineRoll,float clockwiseRadians){
+        if(grip<0||grip>=24||!Float.isFinite(baselineRoll)||!Float.isFinite(clockwiseRadians))return;
+        display(order,state,grip/4,null,grip&3,true,baselineRoll,-1,true,0,null,clockwiseRadians);
     }
 
     private static final class Tile {
@@ -87,7 +89,7 @@ final class LiveCube extends View {
         scan(order,state,f,live,quarterTurns,saved,radians,-1);
     }
     void scan(int order,byte[] state,int f,byte[] live,int quarterTurns,boolean saved,float radians,int edge){
-        display(order,state,f,live,quarterTurns,saved,radians,edge,false,0);
+        display(order,state,f,live,quarterTurns,saved,radians,edge,false,0,null,Float.NaN);
     }
     /** A measured camera angle, as opposed to a requested illustration.
      * The canonical cube is copied only; orientation never commits stickers. */
@@ -97,10 +99,10 @@ final class LiveCube extends View {
     void track(int order,byte[] state,int grip,float radians,int edge,float amount,byte[] live,boolean saved){
         if(grip<0||grip>=24||edge< -1||edge>3||!Float.isFinite(radians)
                 ||edge>=0&&!Float.isFinite(amount))return;
-        display(order,state,grip/4,live,grip&3,saved,radians,edge,true,amount);
+        display(order,state,grip/4,live,grip&3,saved,radians,edge,true,amount,null,Float.NaN);
     }
     private void display(int order,byte[] state,int f,byte[] live,int quarterTurns,boolean saved,
-                         float radians,int edge,boolean observed,float amount){
+                         float radians,int edge,boolean observed,float amount,VisualPose view,float twist){
         if((order!=2&&order!=3)||f<0||f>=6||state==null||state.length<6*order*order)return;
         quarterTurns&=3;
         boolean fresh=n!=order||index>=0||released;
@@ -113,7 +115,14 @@ final class LiveCube extends View {
         measured=observed;viewing=edge;
         if(data)load(order,state);
         if(showing)System.arraycopy(live,0,preview,0,n*n);
-        if(observed&&overrideBasis)System.arraycopy(liveMatrix,0,target,0,9);
+        long now=System.nanoTime();
+        boolean turning=Float.isFinite(twist);
+        if(turning){
+            if(layer.face!=f||data){tracking.reset();layer.clear();}
+            layer.sample(f,twist,now);
+        }else if(layer.face>=0)layer.clear();
+        if(view!=null)System.arraycopy(view.basis,0,target,0,9);
+        else if(turning)observedBasis(4*f+turns,roll,-1,0,target);
         else if(observed)previewBasis(4*f+turns,roll,edge,amount,target);
         else{
             faceBasis(f,turns,roll,edge<0,target);
@@ -122,7 +131,7 @@ final class LiveCube extends View {
         }
         orbitStart=-1;released=false;
         if(fresh){tracking.reset();draws.reset();}
-        tracking.sample(target,System.nanoTime());
+        tracking.sample(target,now,view!=null&&view.canPredict());
         invalidate();
         if(describe)setContentDescription(accessDescription(saved,showing));
     }
@@ -136,6 +145,7 @@ final class LiveCube extends View {
         boolean fresh=n!=order||index<0||released;
         boolean change=fresh||index!=cornerIndex;
         if(!change&&dir==direction&&!different(state,colors,6*n*n))return;
+        layer.clear();
         index=cornerIndex;dir=Integer.signum(direction);face=-1;hasLive=false;
         load(order,state);cornerBasis(index,target,diagonal);
         pose(change,fresh);replay();
@@ -147,7 +157,7 @@ final class LiveCube extends View {
         invalidate();
     }
     void release(){
-        released=true;orbitStart=-1;tracking.reset();draws.reset();
+        released=true;orbitStart=-1;tracking.reset();layer.clear();draws.reset();
     }
     private static float smooth(float x){return x*x*(3-2*x);}
     private void tick(){
@@ -171,7 +181,8 @@ final class LiveCube extends View {
     }
 
     private void project(int[] a,int[] right,int[] down,float x,float y,boolean rotate,Tile t,int j){
-        for(int k=0;k<3;k++)p[k]=a[k]+x*right[k]+y*down[k];
+        float plane=t==cut?1-2f/n:1;
+        for(int k=0;k<3;k++)p[k]=plane*a[k]+x*right[k]+y*down[k];
         if(rotate){
             transform(spin,p[0],p[1],p[2],p);
             for(int k=0;k<3;k++)p[k]+=lift*diagonal[k];
@@ -188,12 +199,19 @@ final class LiveCube extends View {
             transform(camera,a[0],a[1],a[2],pt);
             boolean visible=pt[2]*EYE>1;
             float light=.93f+.075f*pt[1]-.065f*pt[0]+.04f*pt[2];
-            if(!visible)continue;
-            if(f==face){
+            if(!visible&&layer.face<0)continue;
+            if(f==face&&visible){
                 frontVisible=true;frame.depth=0;
-                for(int j=0;j<4;j++)project(a,right,down,j==1||j==2?1:-1,j>=2?1:-1,false,frame,j);
+                cut.depth=0;
+                for(int j=0;j<4;j++){
+                    float x=j==1||j==2?1:-1,y=j>=2?1:-1;
+                    project(a,right,down,x,y,layer.face==f,frame,j);
+                    if(layer.face==f)project(a,right,down,x,y,false,cut,j);
+                }
             }
             for(int i=0;i<n*n;i++){
+                boolean turning=layer.turns(n,f,i);
+                if(!visible&&!turning)continue;
                 Tile t=tiles[count];
                 t.active=index>=0&&selected(n,f,i,diagonal);
                 t.focused=f==face;
@@ -207,10 +225,11 @@ final class LiveCube extends View {
                     if(color>=0)t.hint=-1;
                 }
                 t.ink=color;t.depth=0;t.bright=light;
-                boolean rotate=t.active&&dir!=0&&progress>0;
+                boolean rotate=turning||t.active&&dir!=0&&progress>0;
                 if(rotate){
                     transform(spin,a[0],a[1],a[2],pt);
                     transform(camera,pt[0],pt[1],pt[2],pt);
+                    if(turning&&pt[2]*EYE<=1)continue;
                     t.bright=.93f+.075f*pt[1]-.065f*pt[0]+.04f*pt[2];
                 }
                 for(int j=0;j<4;j++){
@@ -299,12 +318,14 @@ final class LiveCube extends View {
             // A model frame is paced by the display, independent of camera
             // callbacks. Do not spin the draw loop when video has stopped.
             boolean moved=tracking.frame(now,camera);
+            if(layer.face>=0)moved|=layer.frame(now,spin);
             if(moved||measured&&tracking.recent(now))postInvalidateOnAnimation();
         }
         cx=getPaddingLeft()+w*.5f;cy=getPaddingTop()+h*.5f;
         scale=Math.min(w,h)/3.58f;
         float size=2*scale/n;
         int count=geometry();
+        if(layer.face>=0&&frontVisible){outline(cut,1,.075f);fill(canvas,0xff253143);}
         for(int i=0;i<count;i++)tile(canvas,tiles[i],size);
         if(orbitStart>=0)return;
         if(index>=0){
