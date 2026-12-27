@@ -21,11 +21,24 @@ final class Follow {
     private int pending=-1, requested=-1, lastKey=-1, lastSeen=-1;
     private long started,last,movingUntil,until;
     private boolean changed,fixIssued,anchored;
+
+    // A fading cue is a display aid only. It never arms the matcher, supplies
+    // a pose, or stands in for a sticker sample. A follow owns exactly one step.
+    private static final int HOLD_MS=450;
+    int heldCue=-1,heldGrip=-1,heldEdge=-1;
+    long holdUntil;
+    boolean verifying;
+    private int issued=-1;
+    private long lastView;
+    private boolean uncertain,fromFlat;
+    private float lastRoll,lastX,lastY,lastSize;
     Follow(Sight b){base=b;}
     void reset(){
         pending=requested=lastKey=lastSeen=edge=glimpse=-1;
         anchored=orient=fixIssued=checking=changed=false;votes=movement=0;movingUntil=until=0;
         clearPair();anchorGrip=-1;
+        heldCue=heldGrip=heldEdge=issued=-1;
+        holdUntil=lastView=0;verifying=uncertain=false;
         motion.reset();base.resetVotes();
     }
     private void clearPair(){
@@ -126,13 +139,83 @@ final class Follow {
         for(int k=0;k<9;k++)if(grid[k]>=0&&grid[k]!=state[Witness.index(pose,k)])return false;
         return true;
     }
+    private void remember(Scan s,long now){
+        issued=base.cue;heldGrip=base.pose;heldEdge=edge;
+        lastView=now;holdUntil=now+HOLD_MS;
+        fromFlat=pairGrip<0;
+        lastSize=s.side;lastX=s.x+s.side*.5f;lastY=s.y+s.side*.5f;lastRoll=s.roll;
+        uncertain=false;
+    }
+    private boolean departed(Scan s,long now){
+        if(now<lastView||now-lastView>HOLD_MS)return true;
+        if(s.oblique||flank!=null){
+            // Naming the other face first is fine when the shared edge
+            // still pins the same grip. A non-trivial turn must be checked.
+            return pairResult!=Witness.BEFORE||pairGrip!=heldGrip;
+        }
+        if(!s.located)return false;
+        if(fromFlat&&lastSize>0&&s.side>0&&
+             (Math.abs(s.x+s.side*.5f-lastX)>lastSize*.19f||
+              Math.abs(s.y+s.side*.5f-lastY)>lastSize*.19f||
+              Math.abs(s.side-lastSize)>lastSize*.22f))return true;
+        if(fromFlat&&Math.abs(s.roll-lastRoll)>.31f)return true;
+        if(base.n==3&&s.cells[4]>=0&&s.cells[4]!=heldGrip/4)return true;
+        int area=base.n*base.n,errors=0;
+        for(int i=0;i<area;i++){
+            int k=LiveGeometry.screenIndex(base.n,i,heldGrip);
+            if(s.cells[k]>=0&&s.cells[k]!=base.tracker.state[area*(heldGrip/4)+i])errors++;
+        }
+        // One imperfectly classified sticker under a finger is common.
+        // A fully resolved changed view, even a one-cell change, takes priority.
+        if(errors>=2||errors!=0&&s.quality==area&&s.aligned)return true;
+        if(errors==0&&s.quality==area&&s.aligned)lastView=now;
+        return false;
+    }
     boolean frame(Scan s,int[] pixels,int top,long now){
+        heldCue=-1;verifying=false;
+        boolean accepted=match(s,pixels,top,now);
+        if(accepted||base.phase==ACCEPT||base.other>=0){
+            issued=-1;
+            return accepted;
+        }
+        if(issued>=0&&departed(s,now))uncertain=true;
+        if(base.cue>=0&&base.phase==GUIDE){
+            // F2 -> B2 -> U2 can describe ONE world move. After possible
+            // motion, re-issuing from a different flat view is safe only
+            // if this image rules out the intended result at EVERY roll.
+            // A settled measured BEFORE pair already performed that test.
+            if(base.n==3&&issued>=0&&pairResult!=Witness.BEFORE&&
+                    (uncertain||heldGrip!=base.pose)&&
+                    Grip.matches(3,base.tracker.after[base.move],s.cells)!=0){
+                uncertain=true;
+                base.cue=-1;base.phase=VERIFY;base.goal=base.fallback();
+                checking=true;
+            }else{
+                remember(s,now);
+                return false;
+            }
+        }
+        if(issued<0)return false;
+        if(!uncertain&&now<holdUntil&&base.phase!=CONFLICT){
+            heldCue=issued;
+            return false;
+        }
+        verifying=true;
+        if(base.goal<0)base.goal=base.fallback();
+        // The old screen edge becomes meaningless once a different center
+        // is visible. Ask for a named witness, not a stale direction.
+        if(base.n==3&&s.located&&s.cells[4]>=0&&pending>=0&&s.cells[4]!=pending/4)
+            edge=-1;
+        return false;
+    }
+    private boolean match(Scan s,int[] pixels,int top,long now){
         if(base.phase==ACCEPT)return false;
         if(base.n!=3)return base.frame(s,pixels,top,now);
         int event=motion.push(s,pixels,base.cue,now);
         if(event==Motion.MOVING||event==Motion.REVERSE||event==Motion.ROLLED){
             movingUntil=now+220;movement=event;
             if(pending>=0)changed=true;
+            if(issued>=0)uncertain=true;
         }else if(event==Motion.RETURNED){
             movement=event;movingUntil=now+450;changed=false;
         }else if(now>movingUntil)movement=Motion.IDLE;
@@ -147,7 +230,9 @@ final class Follow {
         if(flank!=null)return pair(flank.front,flank.cells,flank.edge,flank.tilt,now);
         votes=0;
         boolean ready=s.located&&!s.oblique&&s.aligned&&s.quality==9&&s.seen==9;
-        if(pending>=0&&!ready)changed=true;
+        // A short loss of one label is not evidence of movement. Real
+        // changes and longer interruptions are checked in frame().
+        if(pending>=0&&!ready&&(issued<0||now-lastView>HOLD_MS))changed=true;
         // A side can orient a symmetric face. Preserve that reference while
         // the same grid stays in view, not past a roll or a break in tracking.
         if(lastSeen>=0){

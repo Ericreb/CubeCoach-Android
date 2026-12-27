@@ -10,9 +10,10 @@ import java.util.Arrays;
 final class Comfort {
     private Comfort(){}
     private static final int STRONG=140, SHORT=8;
-    // Relative effort, not milliseconds or solver move counts. Exposing a far
-    // strip for a back turn takes a little more tilt than exposing a near one.
-    private static final int TURN=10, TILT=8, FAR=11, PIVOT=50;
+    // Relative effort, not milliseconds or solver move counts. The rear
+    // layer is hidden from the front, especially hard to follow through
+    // a half turn. Keep the hard limit of two extra turns on long routes.
+    private static final int TURN=10, TILT=8, FAR=18, FAR_HALF=24, PIVOT=50;
 
     /** Called by the solution worker, never by a camera callback. Score
      * each candidate once for all six starts and keep the original on ties. */
@@ -72,8 +73,10 @@ final class Comfort {
         // Use the same test as live guidance: some adjacent grid must
         // separate this action from no turn and the other 17 possibilities.
         // A partial or blurred live measurement may still be inconclusive.
-        if(Witness.edge(step,4*f)>=0)
-            return step.move/3==(f+3)%6?FAR:TILT;
+        if(Witness.edge(step,4*f)>=0){
+            if(step.move/3==(f+3)%6)return step.move%3==1?FAR_HALF:FAR;
+            return TILT;
+        }
         return -1;
     }
 

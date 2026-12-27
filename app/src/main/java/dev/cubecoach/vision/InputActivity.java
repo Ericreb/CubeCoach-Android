@@ -27,6 +27,7 @@ public final class InputActivity extends Ui implements Feed.Listener {
     private LiveCube model;
     private MetricsBar metrics;
     private ScanPose pose;
+    private final VisualPose livePose=new VisualPose();
     private LinearLayout summary;
     private TextView viewed,modeText,progress,progressLabel,frameMode,followingHint;
     private final MiniFace[] chips=new MiniFace[6];
@@ -268,6 +269,9 @@ public final class InputActivity extends Ui implements Feed.Listener {
         boolean stored=scan.filled(state,f);
         if(video&&preview!=null)model.track(n,state,4*f+turns,roll,edge,tilt,preview,stored);
         else model.scan(n,state,f,preview,turns,stored,roll);
+        describeFace(f,preview,stored);
+    }
+    private void describeFace(int f,byte[] preview,boolean stored){
         text(viewed,n==3?Puzzle.COLORS[f]+"色中心":Puzzle.LABEL[f]+"面");
         viewed.setTextColor(n==3?Puzzle.INK[f]:WHITE);
         text(modeText,stored?"已收录":preview==null?"待收录":"正在预览");
@@ -389,8 +393,24 @@ public final class InputActivity extends Ui implements Feed.Listener {
     private void resetScan(){pairChoice=null;pairCount=0;lastUp=-1;upStreak=0;scan.reset();solidCapture.reset();if(save!=null&&video)enabled(save,false);if(board!=null)board.invalidate();}
     private void stop(){
         if(feed!=null){feed.close();feed=null;}
-        metrics.reset();error=null;drag=false;resetScan();board.image=null;
+        metrics.reset();livePose.reset();error=null;drag=false;resetScan();board.image=null;
         if(guide!=null)guide.pause();
+    }
+    private boolean displayFrame(long now,Flank side,int g,byte[] a,boolean exact){
+        int edge=side==null?scan.edge:side.edge;
+        boolean seen=livePose.update(scan.optics,g,side==null?scan.roll:side.roll,
+            edge,side==null?scan.tilt:side.tilt,exact,now);
+        metrics.pose(livePose);
+        if(seen){
+            boolean direct=g>=0&&livePose.grip==g&&
+                (livePose.source==VisualPose.GRID||livePose.source==VisualPose.PAIR);
+            int f=livePose.grip/4;
+            boolean stored=scan.filled(state,f);
+            model.followPose(n,state,livePose,direct?a:null,stored);
+            if(direct)describeFace(f,a,stored);
+            if(edge>=0&&direct)text(followingHint,"双面预览");
+        }
+        return seen;
     }
     @Override public boolean useTracker(){return false;}
     @Override public void frame(int[] pixels,int w,int h,int[] r,int fps){
@@ -410,12 +430,9 @@ public final class InputActivity extends Ui implements Feed.Listener {
         int e=side==null?scan.edge:side.edge;
         byte[] a=side==null?scan.cells:side.front,b=side==null?scan.neighbor:side.cells;
         int g=e<0?-1:Witness.pose(a[4],b[4],e);
-        if(g>=0){
-            showModel(g/4,a,g&3,side==null?scan.roll:side.roll,e,side==null?scan.tilt:side.tilt);
-            text(followingHint,"双面预览");
-        }
         if(scan.oblique){
-            metrics.sample(sensor,scan,side,g>=0,"核对",pairCount);
+            boolean seen=displayFrame(t,side,g,a,g>=0);
+            metrics.sample(sensor,scan,side,seen,"核对",pairCount);
             // An oblique sample is for verification only. Do not project a
             // square guide on it, or mix it with square capture evidence.
             solidCapture.reset();upStreak=0;
@@ -441,10 +458,9 @@ public final class InputActivity extends Ui implements Feed.Listener {
         boolean recent=t-savedAt<950&&lastMessage!=null;
         boolean complete=doneCount()==6;
         boolean found=pose.update(scan,state,f);
-        if(found&&g<0){
-            indicate(f);showModel(f,scan.cells,pose.turns,scan.roll);
-        }
-        metrics.sample(sensor,scan,side,found||g>=0,scan.stable?"稳定":found?"跟踪":"读色",0);
+        if(found&&g<0)indicate(f);
+        boolean tracked=displayFrame(t,side,g>=0?g:found?4*f+pose.turns:-1,a,g>=0||found&&pose.matching);
+        metrics.sample(sensor,scan,side,tracked,scan.stable?"稳定":found?"跟踪":"读色",0);
         String status;
         boolean warn=false;
         if(complete){

@@ -36,12 +36,33 @@ final class LiveCube extends View {
     private long orbitStart=-1,twistStart;
     private boolean stored,hasLive,released,frontVisible,measured;
     private final Tile frame=new Tile();
+    private int rear=-1;
+    private final float[] liveMatrix=new float[9];
+    private boolean overrideBasis;
+    private long demoStart;
+    // Behind the visible face: tint only the outermost side strip and
+    // animate its outline. Do not spin the physical pose for a tutorial.
+    void rearHint(int move){
+        if(rear==move)return;
+        rear=move;demoStart=SystemClock.uptimeMillis();invalidate();
+    }
+    void followPose(int order,byte[] state,VisualPose v,byte[] live,boolean saved){
+        if(v.grip<0||v.source==VisualPose.LOST)return;
+        System.arraycopy(v.basis,0,liveMatrix,0,9);
+        // A very small illustrative bias near straight-on leaves depth
+        // visible. Fade to the measured basis at 25 degrees.
+        float bias=Math.max(0,1-v.degrees/25f);
+        tilt(liveMatrix,.22f*bias,.19f*bias);
+        overrideBasis=true;
+        try{track(order,state,v.grip,0,-1,0,live,saved);}
+        finally{overrideBasis=false;}
+    }
 
     private static final class Tile {
         final float[] x=new float[4],y=new float[4];
         int ink,hint;
         float depth,bright;
-        boolean active,focused,ghost;
+        boolean active,focused,ghost,back;
     }
 
     LiveCube(Context context) {
@@ -103,7 +124,8 @@ final class LiveCube extends View {
         measured=observed;viewing=edge;
         if(data)load(order,state);
         if(showing)System.arraycopy(live,0,preview,0,n*n);
-        if(observed)previewBasis(4*f+turns,roll,edge,amount,target);
+        if(observed&&overrideBasis)System.arraycopy(liveMatrix,0,target,0,9);
+        else if(observed)previewBasis(4*f+turns,roll,edge,amount,target);
         else{
             faceBasis(f,turns,roll,edge<0,target);
             if(edge>=0)tilt(target,edge==1?.57f:edge==3?-.57f:.18f,
@@ -182,6 +204,12 @@ final class LiveCube extends View {
             for(int i=0;i<n*n;i++){
                 Tile t=tiles[count];
                 t.active=index>=0&&selected(n,f,i,diagonal);
+                t.back=false;
+                if(index<0&&rear>=0){
+                    int[] axis=AX[rear/3];
+                    t.back=dot(a,axis)*n+dot(right,axis)*(2*(i%n)+1-n)+
+                        dot(down,axis)*(2*(i/n)+1-n)>=n-1;
+                }
                 t.focused=f==face;
                 t.ghost=t.focused&&hasLive;
                 int color=colors[f*n*n+i];
@@ -243,11 +271,14 @@ final class LiveCube extends View {
         outline(t,1.018f,.052f);fill(canvas,DARK);
         boolean blank=t.ink<0||t.ink>=6;
         int ink=blank?0xff35465c:INK[t.ink];
-        boolean dim=index>=0&&!t.active;
+        boolean dim=index>=0&&!t.active||index<0&&rear>=0&&!t.back;
         float light=t.bright*(dim?.50f:t.ghost?.84f:1);
         outline(t,.923f,.108f);fill(canvas,shade(ink,.63f*light));
         outline(t,.876f,.095f);fill(canvas,shade(ink,light));
-        if(t.active){
+        if(t.back){
+            float pulse=.5f+.5f*(float)Math.cos((SystemClock.uptimeMillis()-demoStart)*.008);
+            stroke(canvas,AMBER,Math.min(size*.14f,dp*(1.2f+1.2f*pulse)));
+        }else if(t.active){
             stroke(canvas,DARK,Math.min(dp*4,size*.15f));
             stroke(canvas,dir==0?ALERT:0xffffffff,Math.min(dp*2.2f,size*.084f));
         }else stroke(canvas,dim?0x25ffffff:0x4dffffff,Math.min(.78f*dp,size*.038f));
@@ -258,6 +289,26 @@ final class LiveCube extends View {
             float area=Math.abs((t.x[1]-t.x[0])*(t.y[3]-t.y[0])-(t.y[1]-t.y[0])*(t.x[3]-t.x[0]));
             canvas.drawCircle(x,y,(float)Math.sqrt(area)*(t.hint>=0?.135f:.076f),paint);
         }
+    }
+    // Animate a projected wire guide behind the true, unmodified stickers.
+    // The moving corner follows the rear face's own right/down basis. A
+    // double sweep thus has the same direction as the gold screen arrows.
+    private final Tile trace=new Tile();
+    private void rearPreview(Canvas canvas){
+        int f=rear/3;
+        float t=((SystemClock.uptimeMillis()-demoStart)%1900L)/1900f;
+        float phase=smooth(Math.min(1,t*1.37f));
+        float radians=(float)(Math.PI*.5*phase*(rear%3==1?2:rear%3==2?-1:1));
+        float a=(float)Math.cos(radians),b=(float)Math.sin(radians);
+        trace.depth=0;
+        for(int k=0;k<4;k++){
+            float x=k==1||k==2?1.12f:-1.12f,y=k>=2?1.12f:-1.12f;
+            project(AX[f],Puzzle.X[f],Puzzle.Y[f],a*x-b*y,b*x+a*y,false,trace,k);
+        }
+        outline(trace,1,.08f);
+        fill(canvas,0x52ffbf52);stroke(canvas,AMBER,1.6f*dp);
+        paint.setColor(0xfffff7d3);paint.setStyle(Paint.Style.FILL);
+        canvas.drawCircle(trace.x[0],trace.y[0],dp*2.2f,paint);
     }
     private void arrow(Canvas canvas,float unit){
         float r=unit*1.14f;
@@ -284,12 +335,13 @@ final class LiveCube extends View {
             progress=lift=0;
             // A model frame is paced by the display, independent of camera
             // callbacks. Do not spin the draw loop when video has stopped.
-            if(tracking.frame(now,camera)||measured&&tracking.recent(now))
+            if(tracking.frame(now,camera)||measured&&tracking.recent(now)||rear>=0)
                 postInvalidateOnAnimation();
         }
         cx=getPaddingLeft()+w*.5f;cy=getPaddingTop()+h*.5f;
         scale=Math.min(w,h)/3.58f;
         float size=2*scale/n;
+        if(index<0&&rear>=0)rearPreview(canvas);
         int count=geometry();
         for(int i=0;i<count;i++)tile(canvas,tiles[i],size);
         if(orbitStart>=0)return;

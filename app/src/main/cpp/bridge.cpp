@@ -133,3 +133,29 @@ extern "C" JNIEXPORT void JNICALL API(follow)(JNIEnv* e,jclass,jintArray pix,
     int len=e->GetArrayLength(result);
     e->SetIntArrayRegion(result,0,len>=63?63:(len>=46?46:(len>=36?36:35)),out);
 }
+
+#include "patchflow.hpp"
+extern "C" JNIEXPORT jint JNICALL API(flow)(JNIEnv* e,jclass,jintArray before,jintArray after,
+    jint w,jint h,jfloat x,jfloat y,jfloat span,jfloatArray result){
+    if(!pixelsOK(e,before,w,h)||!pixelsOK(e,after,w,h)||!result||e->GetArrayLength(result)<7)return 0;
+    auto a=e->GetIntArrayElements(before,nullptr);
+    if(!a)return 0;
+    auto b=e->GetIntArrayElements(after,nullptr);
+    float out[7]{};
+    int n=b?cube::flow::measure(a,b,w,h,x,y,span,out):0;
+    if(b)e->ReleaseIntArrayElements(after,b,JNI_ABORT);
+    e->ReleaseIntArrayElements(before,a,JNI_ABORT);
+    e->SetFloatArrayRegion(result,0,7,out);
+    return n;
+}
+extern "C" JNIEXPORT jboolean JNICALL API(lines)(JNIEnv* e,jclass,jintArray pixels,
+    jint w,jint h,jfloat x,jfloat y,jfloat span,jfloat roll,jint order,jfloatArray result){
+    if(!pixelsOK(e,pixels,w,h)||!result||e->GetArrayLength(result)<5||(order!=2&&order!=3))return false;
+    auto p=e->GetIntArrayElements(pixels,nullptr);
+    if(!p)return false;
+    float out[5]{};
+    bool ok=cube::flow::lines(p,w,h,x,y,span,roll,order,out);
+    e->ReleaseIntArrayElements(pixels,p,JNI_ABORT);
+    e->SetFloatArrayRegion(result,0,5,out);
+    return ok;
+}

@@ -107,8 +107,8 @@ final class Sight {
         cue=-1;goal=f;phase=check?VERIFY:PIVOT;
     }
     void gap(){
-        // A hand crossing the frame removes the arrow immediately. Retain
-        // the requested center until the next reliable view arrives.
+        // Invalidate the decision immediately. Follow may briefly retain
+        // its *display* without treating that as fresh evidence.
         cue=-1;pose=-1;
         if(phase==GUIDE||phase==FIX){
             waiting=true;

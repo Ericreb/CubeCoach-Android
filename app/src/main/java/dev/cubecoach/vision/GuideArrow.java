@@ -34,11 +34,19 @@ final class GuideArrow {
         canvas.rotate(angle);
         if(face==5){
             // B is clockwise from behind, counterclockwise in this preview.
+            // Keep the front clear. Two gold arrows run outside its edges.
             int base=canvas.save();
-            canvas.scale(reverse?1.22f:-1.22f,1.22f);
-            arc(canvas,t);
+            if(!reverse)canvas.scale(-1,1);
+            for(int k=0;k<2;k++){
+                canvas.rotate(180);
+                arrow.rewind();arrow.moveTo(-265,-525);arrow.lineTo(265,-525);
+                arrow.moveTo(183,-606);arrow.lineTo(265,-525);arrow.lineTo(183,-444);
+                stroke(INK,62);canvas.drawPath(arrow,pen);
+                stroke(GOLD,36);canvas.drawPath(arrow,pen);
+                fill(0xffffffff);canvas.drawCircle(-240+t*440,-525,16,pen);
+            }
             canvas.restoreToCount(base);
-            badge(canvas,half?"背层 180°":"只转背层",GOLD,angle);
+            badge(canvas,half?"背层 · 半圈":"只转背层",GOLD,angle);
         }else if(face==2){
             focus(canvas,480,MINT);
             int base=canvas.save();

@@ -27,6 +27,8 @@ final class Practice extends FrameLayout {
     private final Lens lens;
     private final MetricsBar metrics;
     private float[] mainQuad,adjacentQuad;
+    private final VisualPose visual=new VisualPose();
+    private boolean fading,detached;
     private int displayGrip=-1,displayEdge=-1;
     private float displayTilt,displayRoll;
     private final TextView remaining,method,notation,verb,status,hint,comparison,confirm,back;
@@ -116,7 +118,8 @@ final class Practice extends FrameLayout {
     private int next(){return left()>0?path[idx]:-1;}
     private void preview(int g,float radians){
         grip=g;roll=radians;
-        if(displayGrip==g)model.track(n,state,g,displayRoll,displayEdge,displayTilt);
+        if(visual.source!=VisualPose.LOST)model.followPose(n,state,visual,null,true);
+        else if(displayGrip==g)model.track(n,state,g,displayRoll,displayEdge,displayTilt);
         else model.scan(n,state,g/4,null,g&3,true,roll);
     }
     private void note(String msg){
@@ -193,32 +196,32 @@ final class Practice extends FrameLayout {
     int[] remainingPath(){return path==null?null:Arrays.copyOfRange(path,idx,path.length);}
     void leave(){host.endGuide(state,false);}
     private void clearReading(){
-        scan.reset();shown=-1;mode=SEEK;other=-1;topCount=0;lastTop=-1;
+        fading=detached=false;lens.forget();scan.reset();shown=-1;mode=SEEK;other=-1;topCount=0;lastTop=-1;
         mainQuad=adjacentQuad=null;
         if(follow!=null){follow.reset();follow.anchorGrip=grip;}
     }
     void pause(){
-        lens.image=null;metrics.reset();clearReading();update();
+        lens.image=null;metrics.reset();visual.reset();clearReading();update();
     }
     void error(String message){
         cameraError=message;pause();
     }
     void release(){
-        closed=true;serial++;if(job!=null)job.cancel(true);executor.shutdownNow();
+        closed=true;lens.forget();serial++;if(job!=null)job.cancel(true);executor.shutdownNow();
         lens.image=null;model.release();
     }
     // Visual measurements do not advance a step. Keep the last confirmed
     // colors through weak frames, and use the strongest available pose now.
     private boolean track(Flank f,boolean accepted){
         mainQuad=adjacentQuad=null;
-        int g=-1,e=-1;
+        int g=-1,e=-1;boolean exact=false;
         float angle=scan.roll,tilt=0;
         byte[] displayed=other>=0&&!accepted?sight.tracker.after[other]:state;
         if(f!=null||scan.edge>=0){
             int rawEdge=f==null?scan.edge:f.edge;
             byte[] a=f==null?scan.cells:f.front,b=f==null?scan.neighbor:f.cells;
             int raw=Witness.pose(a[4],b[4],rawEdge);
-            if(raw<0||Witness.seen(a)<6||Witness.seen(b)<3)return false;
+            if(raw<0||Witness.seen(a)<6||Witness.seen(b)<3)return drift(displayed,-1,0,-1,0,false);
             angle=f==null?scan.roll:f.roll;
             tilt=f==null?scan.tilt:f.tilt;
             boolean swap=follow!=null&&follow.pairGrip>=0&&follow.swapped;
@@ -232,16 +235,23 @@ final class Practice extends FrameLayout {
         }else if(scan.located&&scan.quality>=n*n-1){
             if(sight!=null&&sight.pose>=0&&(shown>=0||accepted))g=sight.pose;
             if(g<0)g=Grip.single(Grip.matches(n,displayed,scan.cells));
+            exact=g>=0;
             if(g<0&&n==3&&scan.cells[4]>=0){
                 int last=displayGrip>=0?displayGrip:grip;
                 int center=scan.cells[4];
                 g=center*4+ScanPose.predict(last/4,last&3,center);
             }
         }
-        if(g<0)return false;
-        displayGrip=g;displayRoll=angle;displayTilt=tilt;displayEdge=e;
-        model.track(n,displayed,g,angle,e,tilt);
-        return true;
+        return drift(displayed,g,angle,e,tilt,exact);
+    }
+    private boolean drift(byte[] displayed,int g,float angle,int e,float tilt,boolean exact){
+        boolean seen=visual.update(scan.optics,g,angle,e,tilt,exact,SystemClock.elapsedRealtime());
+        metrics.pose(visual);
+        if(seen){
+            displayGrip=visual.grip;displayRoll=angle;displayTilt=tilt;displayEdge=e;
+            model.followPose(n,displayed,visual,null,true);
+        }
+        return seen;
     }
     void frame(int[] pixels,int w,int h,Scan prepared,int sensor){
         if(closed||dialog)return;
@@ -278,6 +288,17 @@ final class Practice extends FrameLayout {
         other=mode==FIX?sight.other:-1;
         boolean measured=track(follow.flank,accepted);
         if(sight.pose>=0)grip=sight.pose;
+        fading=false;
+        if(shown>=0){
+            detached=false;
+            if(mode==GUIDE)lens.remember();
+        }else if(follow.heldCue>=0){
+            if(visual.moved||visual.source==VisualPose.FOLD&&visual.degrees>24||
+                    measured&&visual.grip/4!=follow.heldGrip/4)detached=true;
+            if(!detached&&lens.retained){
+                fading=true;lens.expireAt(follow.holdUntil);
+            }
+        }else detached=true;
         String kind=accepted?"已确认":other>=0?"纠正":shown>=0?"锁定":
             follow.movement==Motion.MOVING?"运动":follow.checking?"核对":measured?"跟踪":"读色";
         metrics.sample(sensor,scan,follow.flank,measured,kind,follow.votes);
@@ -309,6 +330,9 @@ final class Practice extends FrameLayout {
     private void update(){
         if(closed)return;
         boolean done=left()==0,ready=shown>=0;
+        int label=fading?follow.heldCue:shown;
+        boolean verify=follow!=null&&!ready&&!fading&&(follow.verifying||follow.heldCue>=0);
+        model.rearHint(label>=15&&next()>=0?3*(other>=0?other/3:next()/3)+label%3:-1);
         boolean wrong=other>=0,half=wrong&&next()%3==1&&other/3==next()/3;
         boolean guide=mode==PIVOT||mode==VERIFY||mode==CONFLICT;
         int edge=follow==null?-1:follow.edge;
@@ -318,8 +342,8 @@ final class Practice extends FrameLayout {
         String side=edge<0?"":EDGES[edge];
         set(remaining,path==null?"···":left()+" 步");
         set(method,measure());
-        set(notation,done?"✓":ready?code(shown):guide?"◎":"—");
-        set(verb,done?"已还原":ready?motion(shown):tilt?"稍露"+side:sideView?"双面核对":guide?target():motion(shown));
+        set(notation,done?"✓":label>=0?code(label):guide?"◎":"—");
+        set(verb,done?"已还原":label>=0?motion(label):verify?"核对中":tilt?"稍露"+side:sideView?"双面核对":guide?target():motion(shown));
         notation.setTextColor(guide||wrong?GOLD:MINT);
         String primary,secondary;
         boolean warn=false;
@@ -327,7 +351,15 @@ final class Practice extends FrameLayout {
         else if(failed){primary="没有找到解法";secondary="返回录入，核对六面";warn=true;}
         else if(path==null){primary=comparing?"正在比较六面的起手":"正在计算还原路线";secondary="对准一面，稍等一下";}
         else if(done){primary=path.length==0?"六面已经还原":"六面还原完成";secondary=path.length==0?"无需拧层":"本段完成 "+idx+" 步 · 整颗换面不计步";}
-        else if(tilt){
+        else if(fading){
+            primary=motion(label)+(label%3==1?"  180°":"  90°");
+            secondary="暂时遮挡  ·  保留刚才的提示";
+        }else if(verify){
+            warn=true;
+            primary="核对"+turnName(next()/3)+" · 别重复拧";
+            secondary=edge>=0?"轻倾露出"+side+"的中心和格缝":
+                sight.goal>=0?"只翻整颗，让"+target()+"正对镜头":"露出完整的一面，稍停一下";
+        }else if(tilt){
             warn=true;
             primary=orient?"先找朝向 · 稍露右侧":"轻倾核对 · 露出"+side;
             secondary=orient?"先别拧层 · 让两个中心同时入镜":follow.more?"再倾一点，露出整条格缝 · 先别拧":"保留正面，露出相邻面的中心 · 先别拧";
@@ -365,6 +397,11 @@ final class Practice extends FrameLayout {
             if(shown/3==5)primary="看屏幕 · "+motion(shown)+(shown%3==1?" 180°":" 90°");
             secondary="转"+turnName(wrong?other/3:next()/3)+"后稍露"+side+" · 不必换面";
         }else if(ready&&SystemClock.elapsedRealtime()<noticeUntil&&!warn)secondary=notice;
+        if(label>=15&&!wrong&&!fading){
+            primary="只转最远的"+turnName(next()/3)+(label%3==1?"  180°":"  90°");
+            secondary=label%3==1?"朝镜头的一层按住 · 背层往哪边拧半圈都行":
+                "朝镜头的一层按住 · 从屏幕看"+motion(label);
+        }
         set(status,primary);status.setTextColor(warn?GOLD:done?MINT:WHITE);
         set(hint,secondary);
         offer=-1;
@@ -392,10 +429,17 @@ final class Practice extends FrameLayout {
             }
         }else if(ready&&n==3)
             info=COLORS[grip/4]+"心朝前  ·  "+COLORS[Grip.world(grip,0)]+"心朝上  ·  换面不计步";
+        if(fading){info="上次指令 · "+turnName(next()/3)+" · 已拧过请停";offer=-1;}
+        else if(verify){
+            info=edge>=0&&sight.goal>=0?"或让"+target()+"正对镜头":"等核对完成再继续  ·  步数暂时不变";
+            offer=-1;
+        }else if(ready&&!wrong&&noticeUntil-SystemClock.elapsedRealtime()>1150){
+            info=notice;offer=-1;
+        }
         set(comparison,info);
         comparison.setVisibility(done?GONE:VISIBLE);
         set(confirm,done?"完成":wrong&&!half?"核对并重算":"手动确认");
-        host.enabled(confirm,done||left()>0&&!half&&(wrong||mode!=PIVOT&&sight.tracker.armed&&sight.other<0));
+        host.enabled(confirm,done||left()>0&&!fading&&!half&&(wrong||mode!=PIVOT&&sight.tracker.armed&&sight.other<0));
         if(confirm.isSelected()!=done||confirm.getTag()==null){
             confirm.setSelected(done);confirm.setTag("styled");host.selected(confirm,done);
         }
@@ -435,11 +479,47 @@ final class Practice extends FrameLayout {
         });
     }
     private void help(){
-        prompt("用后置镜头跟练","把魔方放在手机背面。让一个完整的面大致正对镜头，箭头按屏幕上的握法显示。上方模型表示当前记录，字母按现在的握法标注。\n\nU 上、R 右、F 前、D 下、L 左、B 后。正对所转的面看，′ 表示逆时针，2 表示半圈。\n\n出现箭头后只转一次。背层 B 的箭头按手机画面显示，方向和从背面看相反。\n\n看到金色边线，轻倾露出该侧。两个中心和格缝清楚时，可以保持斜握，等下一支箭头。若看不清，也可让提示的中心面朝镜头。核对时不要重复拧。\n\n监测条从左到右显示相机出帧、画面分析、模型绘制的每秒帧数。点一下查看姿态更新率、读到的格数和连续核对帧数。角度是较正的面偏离镜头的估计值。再点返回。\n\n只换握法不消耗步数。点底部说明比较起手。如果偏离一步，跟纠正箭头转回，或按提示重算。连续拧了多步需重新扫描。","继续",null);
+        prompt("用后置镜头跟练","把魔方放在手机背面。让一个完整的面大致正对镜头，箭头按屏幕上的握法显示。上方模型表示当前记录，字母按现在的握法标注。\n\nU 上、R 右、F 前、D 下、L 左、B 后。正对所转的面看，′ 表示逆时针，2 表示半圈。\n\n出现箭头后只转一次。背层 B 是离镜头最远的一层，方向按手机画面看。B2 两个方向都可以。短暂遮挡时箭头会淡出，核对中别重复拧。\n\n看到金色边线，轻倾露出该侧。两个中心和格缝清楚时，可以保持斜握，等下一支箭头。若看不清，也可让提示的中心面朝镜头。核对时不要重复拧。\n\n监测条依次显示相机、分析、姿态更新、绘制的每秒帧数。姿态包括光流估计，不会据此记步。点一下查看镜头目标、读到的格数和连续核对帧数。角度是较正的面偏离镜头的估计值。再点返回。\n\n只换握法不消耗步数。点底部说明比较起手。如果偏离一步，跟纠正箭头转回，或按提示重算。连续拧了多步需重新扫描。","继续",null);
     }
 
     private final class Lens extends View {
         private final GuideArrow arrow=new GuideArrow();
+        private float lastX,lastY,lastSpan,lastRoll;
+        private final float[] memory=new float[8];
+        private boolean retained,project;
+        private long expiry;
+        private final Runnable timeout=()->{
+            if(fading&&!closed&&SystemClock.elapsedRealtime()>=expiry){
+                fading=false;detached=true;Practice.this.update();
+            }
+        };
+        void remember(){
+            retained=true;project=mainQuad!=null;
+            if(project)System.arraycopy(mainQuad,0,memory,0,8);
+            lastSpan=scan.side;lastRoll=scan.roll;
+            lastX=scan.x+lastSpan*.5f;lastY=scan.y+lastSpan*.5f;
+        }
+        void forget(){retained=false;expiry=0;removeCallbacks(timeout);}
+        void expireAt(long end){
+            if(expiry==end)return;
+            expiry=end;removeCallbacks(timeout);
+            postDelayed(timeout,Math.max(1,end-SystemClock.elapsedRealtime()+1));
+        }
+        private void held(Canvas c,float x,float y,float scale){
+            int cue=follow.heldCue;
+            long left=expiry-SystemClock.elapsedRealtime();
+            if(left<=0||cue<0)return;
+            int alpha=(int)Math.min(216,60+left*.43f);
+            int save=c.saveLayerAlpha(0,0,getWidth(),getHeight(),alpha);
+            c.translate(x,y);c.scale(scale,scale);
+            if(project){
+                if(plane.setPolyToPoly(square,0,memory,0,4)){
+                    c.concat(plane);arrow.draw(c,500,500,1000,0,n,cue,.5f);
+                }
+            }else arrow.draw(c,lastX,lastY,lastSpan,lastRoll,n,cue,.5f);
+            c.restoreToCount(save);
+            postInvalidateOnAnimation();
+        }
         private final Paint pen=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);
         private final RectF bounds=new RectF();
         private final boolean wide=getResources().getConfiguration().orientation==2;
@@ -504,6 +584,7 @@ final class Practice extends FrameLayout {
             vignette(c,w,h);
             if(left()==0){c.drawColor(0x46071826);return;}
             if(left()<0||dialog)return;
+            if(fading){held(c,x,y,scale);return;}
             if(mainQuad!=null){projected(c,x,y,scale);return;}
             if(scan.oblique||follow!=null&&follow.flank!=null)return;
             float side=scan.located?scan.side:Math.min(iw*.68f,.72f*(w-gap)/scale);

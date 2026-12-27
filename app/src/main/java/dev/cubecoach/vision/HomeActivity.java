@@ -18,7 +18,7 @@ public final class HomeActivity extends Ui {
     private CubeView cube;
     private LinearLayout keypad,steps;
     private HorizontalScrollView strip;
-    private TextView two,three,go,prev,next,keys,speed,headline,count,rewind,note;
+    private TextView two,three,go,prev,next,keys,speed,headline,count,rewind,note,track;
     private final TextView[] faces=new TextView[6];
     private byte[] state,base;
     private int[] path;
@@ -72,6 +72,11 @@ public final class HomeActivity extends Ui {
         LinearLayout source=add(play,box(true),-1,compact?36:42,0,2);
         TextView camera=add(source,action("相机录入 · AR",15,()->input(true)),0,-1,1.35f,0);
         style(camera,ACTIVE,MINT);
+        track=item(source,"追踪测试",14,()->{
+            settle();
+            startActivity(new Intent(this,TrackActivity.class));
+        },6);
+        track.setContentDescription("三阶追踪测试，无需求解");
         item(source,"手动填色",14,()->input(false),6);
         cube=add(play,new CubeView(this),-1,0,1,0);
         cube.allowTurn=true;
@@ -197,6 +202,7 @@ public final class HomeActivity extends Ui {
     }
     private void refresh(){
         selected(two,n==2);selected(three,n==3);
+        track.setVisibility(n==3?View.VISIBLE:View.GONE);
         keypad.setVisibility(expanded?View.VISIBLE:View.GONE);
         keys.setText(expanded?"收起按键":"转面按键");
         style(keys,expanded?ACTIVE:SOFT,expanded?MINT:WHITE);

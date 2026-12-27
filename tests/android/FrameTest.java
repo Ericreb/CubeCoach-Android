@@ -74,7 +74,7 @@ public final class FrameTest extends Instrumentation {
         boolean fieldCase=params.containsKey("field");
         for(int i=0;i<54;i++)cube[i]=(byte)(fieldCase?"WRGYOB".indexOf(FIELD.charAt(i)):
             "URFDLB".indexOf((longer?LONG:SIX).charAt(i)));
-        Intent intent=new Intent(Intent.ACTION_MAIN).setClassName(PKG,PKG+".InputActivity")
+        Intent intent=new Intent(Intent.ACTION_MAIN).setClassName(PKG+".lab",PKG+".InputActivity")
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TASK)
             .putExtra("camera",false).putExtra("n",3).putExtra("cube",cube.clone());
         a=startActivitySync(intent);waitForIdleSync();
@@ -244,8 +244,8 @@ public final class FrameTest extends Instrumentation {
                 check(aligned[0],"expected next projected arrow");
                 sync(()->{
                     TextView meter=(TextView)get(guide,"metrics");
-                    check(meter.getText().toString().contains("3D"),"missing display statistics");
-                    check(meter.performClick()&&meter.getText().toString().contains("姿态"),"pose meter");
+                    check(meter.getText().toString().contains("绘制"),"missing display statistics");
+                    check(meter.performClick()&&meter.getText().toString().contains("目标"),"pose meter");
                     Log.i(TAG,"DETAIL "+meter.getText());
                     check(meter.performClick()&&meter.getText().toString().contains("相机"),"source meter");
                     log("DUAL");

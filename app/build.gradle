@@ -4,11 +4,11 @@ android {
     compileSdk 35
     ndkVersion '27.3.13750724'
     defaultConfig {
-        applicationId 'dev.cubecoach.vision'
+        applicationId 'dev.cubecoach.vision.lab'
         minSdk 26
         targetSdk 35
-        versionCode 9
-        versionName '0.6.1'
+        versionCode 10
+        versionName '0.7.0'
         externalNativeBuild { cmake { arguments '-DANDROID_STL=c++_static', '-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON' } }
     }
     externalNativeBuild { cmake { path file('src/main/cpp/CMakeLists.txt'); version '3.22.1' } }

@@ -1,13 +1,14 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-feature android:name="android.hardware.camera.any" android:required="false"/>
     <uses-permission android:name="android.permission.CAMERA"/>
-    <application android:allowBackup="false" android:label="魔方教练" android:icon="@drawable/mark" android:theme="@style/AppTheme">
-        <activity android:name=".HomeActivity" android:exported="true" android:resizeableActivity="true">
+    <application android:allowBackup="false" android:label="魔方教练 0.7" android:icon="@drawable/mark" android:theme="@style/AppTheme">
+        <activity android:name="dev.cubecoach.vision.HomeActivity" android:exported="true" android:resizeableActivity="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
-    <activity android:name=".InputActivity" android:exported="false" />
+    <activity android:name="dev.cubecoach.vision.InputActivity" android:exported="false" />
+    <activity android:name="dev.cubecoach.vision.TrackActivity" android:exported="false" />
     </application>
 </manifest>

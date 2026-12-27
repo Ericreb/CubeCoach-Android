@@ -31,7 +31,8 @@ final class Feed {
     final HandlerThread thread=new HandlerThread("cube-frames");
     final Handler ui=new Handler(Looper.getMainLooper()), worker;
     final AtomicBoolean busy=new AtomicBoolean(false);
-    final int[] pix=new int[76800],result=new int[35];
+    private int[] pix=new int[76800],sparePixels=new int[76800];
+    private final int[] result=new int[35];
     final int n, display;
     final boolean demo,front;
     final Listener listener;
@@ -43,10 +44,11 @@ final class Feed {
     private CameraDevice device;
     private CameraCaptureSession capture;
     private boolean failed;
-    private final Scan prepared;
+    private Scan prepared,spare;
+    private final Optics optics=new Optics();
     private final ModelPose.Meter sensorFrames=new ModelPose.Meter();
     private long lastCapture;
-    private int cameraRate=-1;
+    private int cameraRate=-1,requestedRate;
     private final CameraCaptureSession.CaptureCallback results=new CameraCaptureSession.CaptureCallback(){
         @Override public void onCaptureCompleted(CameraCaptureSession session,CaptureRequest request,TotalCaptureResult result){
             if(closed||session!=capture)return;
@@ -59,7 +61,7 @@ final class Feed {
     };
     Feed(Context context,boolean sample,boolean selfie,int order,int displayRotation,Listener l){
         n=order;demo=sample;front=selfie;display=displayRotation;listener=l;
-        prepared=new Scan(n);prepared.follow=true;
+        prepared=new Scan(n);spare=new Scan(n);prepared.follow=spare.follow=true;
         manager=(CameraManager)context.getSystemService(Context.CAMERA_SERVICE);
         thread.start();worker=new Handler(thread.getLooper());
     }
@@ -102,21 +104,32 @@ final class Feed {
         }
     };
     private void analyze(int w,int h){
-        if(!busy.compareAndSet(false,true))return;
         boolean simple=demo||listener.useTracker();
-        if(simple)Engine.analyze(ptr,pix,w,h,n,result);
-        else{
-            // The UI can keep drawing while the native fit and two-plane
-            // search run. busy protects both buffers through UI consumption.
+        if(simple){
+            if(!busy.compareAndSet(false,true))return;
+            Engine.analyze(ptr,pix,w,h,n,result);
+        }else{
+            // Overlap YUV, grid and fold work with the previous UI callback.
+            // Only one result may be awaiting display. Flow always starts
+            // at the last *delivered* frame so a dropped frame costs no motion.
             prepared.push(pix,w,h,.5f,.5f,.68f,SystemClock.elapsedRealtime());
-            if(n==3&&prepared.edge<0)prepared.wide(pix);
+            Flank side=n==3&&prepared.edge<0?prepared.wide(pix):null;
+            if(!busy.compareAndSet(false,true))return;
+            optics.read(pix,prepared,side,SystemClock.elapsedRealtime());
+            prepared.optics=optics;prepared.requestedFps=requestedRate;
         }
         long now=SystemClock.elapsedRealtime();
         ++count;
         if(now-window>=1000){fps=(int)(1000L*count/(now-window));window=now;count=0;}
         final int frequency=fps,source=now-lastCapture<600?cameraRate:-1;
+        final int[] current=pix;
+        final Scan ready=simple?null:prepared;
+        if(!simple){
+            pix=sparePixels;sparePixels=current;
+            prepared=spare;spare=ready;
+        }
         ui.post(()->{
-            try{if(!closed)listener.measured(pix,w,h,result,frequency,simple?null:prepared,source);}
+            try{if(!closed)listener.measured(current,w,h,result,frequency,ready,source);}
             finally{busy.set(false);}
         });
     }
@@ -137,7 +150,7 @@ final class Feed {
                 int hi=r.getUpper();
                 if(hi>60||hi<30||nanos>1_010_000_000L/hi)continue;
                 if(chosen==null||hi>chosen.getUpper()||
-                    hi==chosen.getUpper()&&Math.abs(r.getLower()-30)<Math.abs(chosen.getLower()-30))chosen=r;
+                    hi==chosen.getUpper()&&r.getLower()>chosen.getLower())chosen=r;
             }
             return chosen;
         }catch(RuntimeException unsupported){return null;}
@@ -147,6 +160,7 @@ final class Feed {
         b.addTarget(reader.getSurface());
         if(range!=null)b.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE,range);
         capture.setRepeatingRequest(b.build(),results,worker);
+        requestedRate=range==null?0:range.getUpper();
     }
     @SuppressLint("MissingPermission")
     private void open(){
@@ -164,7 +178,14 @@ final class Feed {
             StreamConfigurationMap map=info.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP);
             Size best=null;double lowest=Double.MAX_VALUE;
             if(map!=null) for(Size s:map.getOutputSizes(ImageFormat.YUV_420_888)){
-                double cost=Math.abs(s.getWidth()-640)+Math.abs(s.getHeight()-480);
+                // Prioritize real-time YUV throughput before distance to VGA.
+                // Large or tiny sizes remain eligible for single-size cameras.
+                Range<Integer> candidate=choose(info,map,s);
+                int rate=candidate==null?0:candidate.getUpper();
+                double cost=Math.abs(s.getWidth()-640)+Math.abs(s.getHeight()-480)
+                    +Math.abs(s.getWidth()*3-s.getHeight()*4)*.65;
+                if(s.getWidth()>=320&&s.getHeight()>=240&&s.getWidth()<=1280&&s.getHeight()<=960)
+                    cost-=rate*80;
                 if(cost<lowest){best=s;lowest=cost;}
             }
             if(best==null){fail("此镜头没有兼容的视频格式");return;}
@@ -183,7 +204,14 @@ final class Feed {
                                 capture=session;
                                 try{
                                     if(range==null)preview(camera,null);
-                                    else try{preview(camera,range);}
+                                    else try{
+                                        preview(camera,range);
+                                        if(range.getUpper()>30)worker.postDelayed(()->{
+                                            if(closed||failed||capture!=session||lastCapture!=0)return;
+                                            try{preview(camera,null);}
+                                            catch(Exception ex){fail("镜头无响应，请重新打开");}
+                                        },1800);
+                                    }
                                     catch(CameraAccessException|IllegalArgumentException rejected){preview(camera,null);}
                                 }catch(Exception ex){fail("相机启动失败，请切换镜头或重试");}
                             }
@@ -201,7 +229,7 @@ final class Feed {
     private void receive(ImageReader r){
         if(closed || failed || r!=reader)return;
         try(Image img=r.acquireLatestImage()){
-            if(img==null||busy.get()) return;
+            if(img==null||busy.get()&&listener.useTracker()) return;
             Image.Plane[] planes=img.getPlanes();
             for(int i=0;i<3;i++){
                 data[i]=planes[i].getBuffer().slice();
