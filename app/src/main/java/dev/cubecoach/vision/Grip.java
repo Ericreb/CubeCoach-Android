@@ -94,6 +94,11 @@ final class Grip {
             }
         }
         private int group(int m){return n==2?m%9:m;}
+        int candidates(byte[] image){
+            int mask=0;
+            for(int m=0;m<18;m++)if(matches(n,after[m],image)!=0)mask|=1<<group(m);
+            return mask;
+        }
         void forget(){lastGroup=0;lastFace=-1;alternate=-1;}
         static final int LOST=0, HOLD=1, AMBIGUOUS=2, EXPECTED=3, OTHER=4, CHECK=5;
         int observe(byte[] image,int top,boolean settled){
@@ -121,7 +126,7 @@ final class Grip {
                 armed=true;return HOLD;
             }
             if(!armed)return LOST;
-            for(int m=0;m<18;m++)if(matches(n,after[m],image)!=0)choices|=1<<group(m);
+            choices=candidates(image);
             if(choices==0){forget();return LOST;}
             if(!settled)return CHECK;
             // Disambiguate identical changed strips using another center. Both

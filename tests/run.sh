@@ -10,3 +10,5 @@ ${CXX:-c++} -std=c++17 -Wall -Wextra -Werror -O3 -Icore core/puzzle.cpp tests/sh
 out/short-path
 ${CXX:-c++} -std=c++17 -Wall -Wextra -Werror -O3 -Icore core/vision.cpp core/guided.cpp core/follow.cpp tests/follow-test.cpp -o out/follow-test
 out/follow-test "$@"
+${CXX:-c++} -std=c++17 -Wall -Wextra -Werror -O3 -Icore core/vision.cpp core/guided.cpp core/follow.cpp tests/follow-oblique.cpp -o out/oblique51
+out/oblique51

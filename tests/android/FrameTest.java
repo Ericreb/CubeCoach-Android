@@ -17,6 +17,7 @@ import java.util.Arrays;
 public final class FrameTest extends Instrumentation {
     private static final String PKG="dev.cubecoach.vision",TAG="GuideTest";
     private static final String SIX="UUUUUUFFFRRRFRRRFFDDDDFLDDDBRBBDRLDRLLLFLLFLLBBBBBUUBU";
+    private static final String FIELD="OYYOWYOGB"+"RRRRRRRRR"+"GYWBGBWWY"+"GGBBYWBOW"+"YGYYOWOOO"+"GBBGBOGWW";
     private static final String LONG="BFRRUUFBUFBBURLULBDDLBFLRDFBLRDDBDRDUDLULRRFDURLFBFLUF";
     private static final int[] PALETTE={0xf0f0ee,0xe22037,0x19bf65,0xfcd122,0xe46415,0x214fcf};
     private final int[] pixels=new int[240*320],raw=new int[35];
@@ -42,7 +43,9 @@ public final class FrameTest extends Instrumentation {
     }
     private void check(boolean ok,String why){if(!ok)throw new AssertionError(why);}
     private void setup(boolean longer)throws Exception{
-        for(int i=0;i<54;i++)cube[i]=(byte)"URFDLB".indexOf((longer?LONG:SIX).charAt(i));
+        boolean fieldCase=params.containsKey("field");
+        for(int i=0;i<54;i++)cube[i]=(byte)(fieldCase?"WRGYOB".indexOf(FIELD.charAt(i)):
+            "URFDLB".indexOf((longer?LONG:SIX).charAt(i)));
         Intent intent=new Intent(Intent.ACTION_MAIN).setClassName(PKG,PKG+".InputActivity")
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TASK)
             .putExtra("camera",false).putExtra("n",3).putExtra("cube",cube.clone());
@@ -51,7 +54,8 @@ public final class FrameTest extends Instrumentation {
         turn=method(a.getClassLoader().loadClass(PKG+".Puzzle"),"turn",int.class,byte[].class,int.class);
         sync(()->{
             byte[] initial= cube.clone();
-            Arrays.fill(initial,18,27,(byte)-1);initial[22]=2;
+            int missing=fieldCase?1:2;
+            Arrays.fill(initial,9*missing,9*missing+9,(byte)-1);initial[9*missing+4]=(byte)missing;
             field(a,"state").set(a,initial);
             field(a,"video").setBoolean(a,true);method(a.getClass(),"refresh").invoke(a);
         });
@@ -99,7 +103,8 @@ public final class FrameTest extends Instrumentation {
                 check(actual<0||actual==cue,"wrong arrow "+actual+" expected "+cue);
                 check((Integer)get(guide,"other")<0||(Integer)get(guide,"other")==other,"wrong off-plan turn");
                 seen[0]=index==step&&actual==cue&&(Integer)get(guide,"other")==other;
-                if(f>=0&&step<6&&other<0&&cue<0)seen[0]&=(Boolean)get(guide,"faceCheck");
+                int[] route=(int[])get(guide,"path");
+                if(step<route.length&&cue<0)seen[0]&=(Integer)get(get(guide,"sight"),"goal")>=0;
             });
             SystemClock.sleep(Math.max(1,108+t-SystemClock.elapsedRealtime()));
         }
@@ -116,7 +121,7 @@ public final class FrameTest extends Instrumentation {
         boolean longer=params.containsKey("long");
         setup(longer);
         for(int i=0;i<5&&guide==null;i++){
-            show(2,0,10);
+            show(params.containsKey("field")?1:2,0,10);
             sync(()->{guide=get(a,"guide");if(guide==null)Log.i(TAG,"scanning "+((TextView)get(a,"info")).getText());});
         }
         check(guide!=null,"guide did not open automatically");
@@ -127,6 +132,23 @@ public final class FrameTest extends Instrumentation {
         }
         check(answer[0]!=null,"missing solution");
         Log.i(TAG,"AUTO "+Arrays.toString(answer[0]));
+        if(params.containsKey("field")){
+            check(answer[0].length==18&&answer[0][0]==15,"field route");
+            observe(4,2,0,-1,-1);
+            sync(()->{log("ORANGE");check((Integer)get(get(guide,"sight"),"goal")==0,"expected white");});
+            show(-1,0,4);
+            sync(()->{log("COVERED");check((Integer)get(get(guide,"sight"),"goal")==0,"target lost");});
+            observe(5,0,0,-1,-1);
+            observe(0,0,0,0,-1);
+            sync(()->log("WHITE"));
+            turn.invoke(null,3,cube,16);
+            observe(0,0,0,2,16);
+            sync(()->log("CORRECT"));
+            turn.invoke(null,3,cube,17);
+            observe(0,0,1,-1,-1);
+            sync(()->{log("NEXT");check(Arrays.equals((byte[])get(guide,"state"),cube),"corrected state");});
+            return;
+        }
         if(longer){
             observe(5,0,0,3,-1);
             sync(()->{
@@ -147,20 +169,21 @@ public final class FrameTest extends Instrumentation {
         observe(2,1,0,9,-1);
         sync(()->{log("ROLL");check((Integer)get(guide,"shown")==9,"D arrow after CW grip");});
         SystemClock.sleep(1800);
-        observe(4,0,0,15,-1);
+        observe(4,0,0,-1,-1);
         sync(()->{log("FLIP");check((Integer)get(guide,"idx")==0,"grip counted as a turn");});
         observe(2,0,0,3,-1);
-        turn.invoke(null,3,cube,5);observe(2,0,0,-1,5);
+        turn.invoke(null,3,cube,5);observe(2,0,0,4,5);
         sync(()->{log("OFF");check((Integer)get(guide,"idx")==0&&(Integer)get(guide,"other")==5,"wrong turn accepted");});
         turn.invoke(null,3,cube,3);observe(2,0,0,3,-1);
         for(int i=0;i<answer[0].length;i++){
             int m=answer[0][i],f=m/3==2?1:2;
             if(i==3){
                 observe(2,3,3,-1,-1);
-                sync(()->{log("FRONT");check((Integer)get(guide,"shown")==-1,"front turn repeated");});
+                observe(1,0,3,14,-1);
+                sync(()->{log("FRONT");check((Integer)get(guide,"shown")==14,"front turn repeated");});
             }
             turn.invoke(null,3,cube,m);
-            observe(f,0,i+1,new int[]{0,12,8,2,5,-1}[i],-1);
+            observe(f,0,i+1,new int[]{0,12,-1,2,5,-1}[i],-1);
             final int step=i+1;
             sync(()->{log("TURN "+step);check((Integer)get(guide,"idx")==step,"failed step "+step);
                 check(Arrays.equals((byte[])get(guide,"state"),cube),"cube mismatch");});

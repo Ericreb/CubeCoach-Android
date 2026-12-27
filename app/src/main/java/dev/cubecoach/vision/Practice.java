@@ -14,7 +14,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 
 import static dev.cubecoach.vision.Ui.*;
-import static dev.cubecoach.vision.Grip.Tracker.*;
+import static dev.cubecoach.vision.Sight.*;
 import static dev.cubecoach.vision.Puzzle.*;
 
 /** Uses InputActivity's existing camera. Pose changes never start another solver
@@ -33,11 +33,11 @@ final class Practice extends FrameLayout {
     private byte[] state;
     private int[] path;
     private int idx,grip=-1,serial,lastTop=-1,topCount,offer=-1,other=-1;
-    private int shown=-1,mode=LOST;
+    private int shown=-1,mode=SEEK;
     private float roll;
-    private Grip.Tracker track;
-    private boolean dialog,closed,failed,compared,shownOnce,faceCheck,comparing;
-    private long noticeUntil,lastSeen;
+    private Sight sight;
+    private boolean dialog,closed,failed,compared,comparing;
+    private long noticeUntil;
     private String notice="",cameraError;
     private Future<?> job;
     private final int[][] choices=new int[6][];
@@ -60,15 +60,15 @@ final class Practice extends FrameLayout {
         title.setShadowLayer(d(6),0,0,0xff000000);
         TextView help=host.add(line,host.action("?",17,this::help),36,-1,0,0);
         help.setContentDescription("跟练说明");
-        LinearLayout bar=host.add(panel,host.box(true),-1,wide?86:small?99:Math.min(155,height/6),0,7);
-        bar.setBackground(host.shape(GLASS,20));bar.setPadding(d(5),0,d(5),0);
+        LinearLayout bar=host.add(panel,host.box(true),-1,wide?86:small?90:Math.min(125,height/7),0,7);
+        bar.setPadding(d(5),0,d(5),0);
         LinearLayout left=host.add(bar,host.box(false),0,-2,1,0);
         center(left,"剩余",12,MUTED,false,19);
         remaining=center(left,"···",25,WHITE,true,33);
         method=center(left,"计算中",12,MINT,false,20);
         model=host.add(bar,new LiveCube(host),0,-1,wide?1.12f:1.58f,0);
         LinearLayout right=host.add(bar,host.box(false),0,-2,1.08f,0);
-        center(right,"下一步",12,MUTED,false,19);
+        center(right,"动作",12,MUTED,false,19);
         notation=center(right,"—",25,MINT,true,33);
         verb=center(right,"对准一面",13,WHITE,true,20);
         host.add(panel,new View(host),-1,0,1,0);
@@ -99,7 +99,8 @@ final class Practice extends FrameLayout {
     private TextView center(LinearLayout parent,String msg,int sp,int color,boolean bold,int height){
         boolean row=parent.getOrientation()==LinearLayout.HORIZONTAL;
         TextView text=host.add(parent,host.label(msg,sp,color,bold),row?0:-1,height,row?1:0,0);
-        text.setGravity(Gravity.CENTER);return text;
+        text.setGravity(Gravity.CENTER);
+        text.setShadowLayer(d(4),0,d(1),0xf0000000);return text;
     }
     private int d(int x){return host.dp(x);}
     private int left(){return path==null?-1:path.length-idx;}
@@ -142,7 +143,7 @@ final class Practice extends FrameLayout {
         if(job!=null)job.cancel(true);
         final int ticket=++serial;
         Arrays.fill(choices,null);Arrays.fill(searched,false);
-        track=left()>0?new Grip.Tracker(n,state,next()):null;
+        sight=left()>0?Sight.start(n,state,path,idx):null;
         clearReading();
         preview(grip,0);update();
         // Compare the six starts just once, while the user is exploring.
@@ -172,12 +173,13 @@ final class Practice extends FrameLayout {
         Puzzle.turn(n,state,m);idx++;
         note(manual?"已手动确认 · 剩 "+left()+" 步":"动作正确 · 剩 "+left()+" 步");
         performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);prepare();
+        if(!manual&&sight!=null)sight.tracker.armed=true;
     }
     int[] remainingPath(){return path==null?null:Arrays.copyOfRange(path,idx,path.length);}
     void leave(){host.endGuide(state,false);}
     private void clearReading(){
-        scan.reset();shown=-1;mode=LOST;other=-1;topCount=0;lastTop=-1;shownOnce=faceCheck=false;
-        if(track!=null)track.forget();
+        scan.reset();shown=-1;mode=SEEK;other=-1;topCount=0;lastTop=-1;
+        if(sight!=null)sight.resetVotes();
     }
     void pause(){
         lens.image=null;clearReading();update();
@@ -201,35 +203,27 @@ final class Practice extends FrameLayout {
         }
         cameraError=null;
         scan.push(pixels,w,h,.5f,.5f,.68f,now);
-        boolean readable=scan.stable&&scan.located&&scan.aligned&&scan.quality==n*n
-                &&(!scan.solid||scan.solidGrid);
-        shown=-1;other=-1;mode=LOST;
-        if(now-lastSeen>1800)track.forget();
-        if(readable){
-            int top=n==3?SideHint.above(scan,pixels):-1;
-            if(lastTop==top)topCount++;else{topCount=1;lastTop=top;}
-            lastSeen=now;
-            boolean verified=scan.streak>=6&&scan.elapsed>=(scan.solid?620:330)
-                    &&(scan.solid||!scan.weakGrid||scan.evidence>=75);
-            mode=track.observe(scan.cells,topCount>=4?top:-1,verified);
-            if(mode==EXPECTED){advance(false);return;}
-            if(mode==HOLD){
-                int old=grip;
-                preview(track.grip,scan.roll);shown=Grip.local(grip,next());
-                if(shownOnce&&old!=grip){
-                    // Turning just the front layer and rolling the whole cube
-                    // can produce identical images. Do not repeat a risky cue.
-                    faceCheck=old/4==grip/4&&shown/3==2;
-                    if(!faceCheck)note("只换了握法 · 仍剩 "+left()+" 步");
-                }
-                if(faceCheck)shown=-1;
-                shownOnce=true;
-            }else if(mode==OTHER)other=track.alternate;
-        }else{
-            topCount=0;
-            if(scan.stable&&scan.quality==n*n&&!scan.solid&&!scan.located)mode=CHECK;
+        int top=n==3&&scan.located&&scan.quality==9?SideHint.above(scan,pixels):-1;
+        if(lastTop==top)topCount++;else{topCount=1;lastTop=top;}
+        boolean accepted=sight.frame(scan,pixels,topCount>=4?top:-1,now);
+        if(accepted){
+            if(sight.pose>=0)grip=sight.pose;
+            advance(false);return;
+        }
+        mode=sight.phase;shown=sight.cue;
+        // Keep the last mismatch internally to request its witness view.
+        // Its correction and replan control expire with the supporting frame.
+        other=mode==FIX?sight.other:-1;
+        if(sight.pose>=0){
+            if(other>=0){
+                grip=sight.pose;roll=scan.roll;
+                model.scan(n,sight.tracker.after[other],grip/4,null,grip&3,true,roll);
+            }else preview(sight.pose,scan.roll);
         }
         update();
+    }
+    private String target(){
+        return n==3&&sight!=null&&sight.goal>=0?COLORS[sight.goal]+"心面":"另一面";
     }
     private String motion(int m){
         if(m<0)return "稍停一下";
@@ -254,55 +248,56 @@ final class Practice extends FrameLayout {
         if(closed)return;
         boolean done=left()==0,ready=shown>=0;
         boolean wrong=other>=0,half=wrong&&next()%3==1&&other/3==next()/3;
-        boolean backTurn=ready&&shown/3==5;
+        boolean guide=mode==PIVOT||mode==VERIFY||mode==CONFLICT;
         set(remaining,path==null?"···":left()+" 步");
         set(method,measure());
-        set(notation,done?"✓":ready&&!backTurn?code(shown):backTurn?"↻":"—");
-        set(verb,done?"已还原":motion(shown));
-        notation.setTextColor(backTurn?GOLD:MINT);
+        set(notation,done?"✓":ready?code(shown):guide?"◎":"—");
+        set(verb,done?"已还原":guide?target():motion(shown));
+        notation.setTextColor(guide||wrong?GOLD:MINT);
         String primary,secondary;
         boolean warn=false;
         if(cameraError!=null){primary="镜头暂不可用";secondary=cameraError;warn=true;}
         else if(failed){primary="没有找到解法";secondary="返回录入，核对六面";warn=true;}
         else if(path==null){primary=comparing?"正在比较六面的起手":"正在计算还原路线";secondary="对准一面，稍等一下";}
         else if(done){primary=path.length==0?"六面已经还原":"六面还原完成";secondary=path.length==0?"无需拧层":"本段完成 "+idx+" 步 · 整颗换面不计步";}
-        else if(wrong){
+        else if(wrong&&ready){
             warn=true;
-            primary=half?"半圈还差 90°":"检测到另一种转法";
-            secondary=half?"同方向再转 90°，然后停稳":"若已拧错可转回，或确认新局面";
-        }else if(mode==AMBIGUOUS){
-            warn=true;primary="这面看不出朝向";
-            secondary=n==3?"整颗换到有不同颜色的一面":"请换个图案不同的面";
-        }else if(mode==CHECK){
-            warn=true;primary="正在核对变化";secondary="对正停稳，仍未确认就露出相邻面";
-        }else if(faceCheck&&mode==HOLD){
-            primary="正面已转？请露出相邻面";secondary="先不要再拧，翻整颗核对";warn=true;
+            boolean same=next()/3==other/3;
+            primary=(half?"半圈还差 ":same?"调整 · ":"先转回 · ")+motion(shown)+(shown%3==1?" 180°":" 90°");
+            secondary=half?"沿箭头再转一次，停稳自动核对":same?
+                "已识别"+turnName(other/3)+Puzzle.action(other)+" · 按箭头修正":"这层与计划不同 · 跟箭头退回";
+        }else if(mode==PIVOT||mode==VERIFY||mode==CONFLICT){
+            warn=true;
+            boolean check=mode!=PIVOT;
+            primary=(check?"核对 · ":"换握法 · ")+target()+"正对镜头";
+            if(!wrong&&n==3&&scan.stable&&scan.located&&scan.cells[4]==sight.goal&&
+                    Integer.bitCount(sight.tracker.poses)>1){
+                primary="图案上下对称 · 先别拧";
+                secondary="保持"+target()+"朝前，稍微露出上面的中心色";
+            }else if(sight.other>=0)secondary="先别拧 · 停稳后核对刚才的动作";
+            else if(mode==CONFLICT)secondary="图案与记录不符 · 先别拧层";
+            else if(check)secondary="不要再拧 · 停稳后自动核对";
+            else secondary="只翻整颗，不拧层 · 只需拍完整一面";
         }else if(!ready){
-            boolean conflict=scan.stable&&scan.located&&(!scan.solid||scan.solidGrid)&&scan.quality==n*n;
-            primary=conflict?"这面与记录不一致":"让一面正对镜头";
-            secondary=conflict?"换面核对，或返回录入检查颜色":"露出完整的格子，停稳后出现箭头";
-            warn=conflict;
-        }else if(backTurn){
-            primary="下一步在背面 · 先翻整颗";
-            secondary="把相邻面转向镜头，暂时不要拧层";warn=true;
+            primary="把一个完整面朝向镜头";secondary="先不拧层，等箭头出现";
         }else{
             primary=motion(shown)+(shown%3==1?"  180°":"  90°");
-            secondary=shown/3==2?"转好后露出相邻面，确认这一步":n==3?
-                "转"+turnName(next()/3)+" · 停稳后自动核对":"跟箭头转一层，停稳后自动核对";
+            secondary=n==3?"转"+turnName(next()/3)+" · 保持这面，停稳自动核对":"跟箭头转一层，停稳后自动核对";
         }
-        if(left()>0&&SystemClock.elapsedRealtime()<noticeUntil&&!warn)
-            secondary=notice;
+        if(ready&&SystemClock.elapsedRealtime()<noticeUntil&&!warn)secondary=notice;
         set(status,primary);status.setTextColor(warn?GOLD:done?MINT:WHITE);
         set(hint,secondary);
         offer=-1;
         String info="整颗换面不计步  ·  了解计步";
         if(done)info="完成后可返回录入，重新扫描";
+        else if(wrong)info="纠正动作不另计步 · 可按实物重算";
+        else if(guide)info=mode==PIVOT?"等箭头出现再拧  ·  换握不计步":"正在核对  ·  剩余步数暂时不变";
         else if(ready&&idx==0&&!compared){
             int front=grip/4;
             if(next()/3==front)info="推荐从正面开始  ·  "+left()+" 步";
             else if(left()==1)info="只需转一层  ·  换面不增加步数";
             else if(!searched[front])info="正在比较先转"+turnName(front)+"的路线…";
-            else if(choices[front]==null)info="未找到合适的正面起手  ·  沿用推荐";
+            else if(choices[front]==null)info="沿用当前路线  ·  换握不计步";
             else{
                 offer=front;
                 int len=choices[front].length,diff=len-left();
@@ -314,7 +309,7 @@ final class Practice extends FrameLayout {
         set(comparison,info);
         comparison.setVisibility(done?GONE:VISIBLE);
         set(confirm,done?"完成":wrong&&!half?"核对并重算":"手动确认");
-        host.enabled(confirm,done||left()>0&&!half&&(wrong||track.armed));
+        host.enabled(confirm,done||left()>0&&!half&&(wrong||mode!=PIVOT&&sight.tracker.armed&&sight.other<0));
         if(confirm.isSelected()!=done||confirm.getTag()==null){
             confirm.setSelected(done);confirm.setTag("styled");host.selected(confirm,done);
         }
@@ -326,11 +321,11 @@ final class Practice extends FrameLayout {
         AlertDialog.Builder builder=new AlertDialog.Builder(host).setTitle(title).setMessage(message);
         if(action!=null)builder.setNegativeButton("取消",null);
         builder.setPositiveButton(yes,(d,i)->{if(!closed&&action!=null)action.run();})
-            .setOnDismissListener(d->{dialog=false;if(!closed){scan.reset();shown=other=-1;mode=LOST;update();}}).show();
+            .setOnDismissListener(d->{dialog=false;if(!closed){clearReading();update();}}).show();
     }
     private void action(){
         if(left()==0){host.endGuide(state,true);return;}
-        if(left()<0||track==null)return;
+        if(left()<0||sight==null)return;
         if(other>=0){
             final int actual=other,old=left();
             String what=n==3?"移动了"+COLORS[actual/3]+"心面":"按上次握法移动了"+turnName(actual/3)+"（或等效转法）";
@@ -354,7 +349,7 @@ final class Practice extends FrameLayout {
         });
     }
     private void help(){
-        prompt("用后置镜头跟练","把魔方放在手机背面。让一个完整的面大致正对镜头，箭头按屏幕上的握法显示。上方模型表示当前记录，字母按现在的握法标注。\n\nU 上、R 右、F 前、D 下、L 左、B 后。正对所转的面看，′ 表示逆时针，2 表示半圈。\n\n每次只拧一层，停稳等步数减少。正面转动或图案对称时，翻整颗露出相邻面。若仍无法核对，可以手动确认。\n\n只换握法不消耗步数。点底部说明比较起手。误转可转回，或按提示重算。连续拧了多步需重新扫描。","继续",null);
+        prompt("用后置镜头跟练","把魔方放在手机背面。让一个完整的面大致正对镜头，箭头按屏幕上的握法显示。上方模型表示当前记录，字母按现在的握法标注。\n\nU 上、R 右、F 前、D 下、L 左、B 后。正对所转的面看，′ 表示逆时针，2 表示半圈。\n\n出现箭头再拧一层，停稳等步数减少。若这个角度看不出变化，会先提示换握法。只翻整颗，让指定中心的面完整朝向镜头，不必同时露两面。核对时不要重复拧。\n\n只换握法不消耗步数。点底部说明比较起手。如果偏离一步，跟纠正箭头转回，或按提示重算。连续拧了多步需重新扫描。","继续",null);
     }
 
     private final class Lens extends View {
@@ -363,22 +358,45 @@ final class Practice extends FrameLayout {
         private final RectF bounds=new RectF();
         private final boolean wide=getResources().getConfiguration().orientation==2;
         private Bitmap image;
+        private float framing;
+        private int gradientHeight;
+        private final Paint shade=new Paint();
+        private void vignette(Canvas c,int w,int h){
+            if(gradientHeight!=h){
+                gradientHeight=h;
+                shade.setShader(new LinearGradient(0,0,0,h,new int[]{
+                    0xcf07111e,0x8507111e,0x0007111e,0x0007111e,0x9907111e,0xf007111e},
+                    new float[]{0,.13f,.28f,.73f,.89f,1},Shader.TileMode.CLAMP));
+            }
+            c.drawRect(0,0,w,h,shade);
+        }
         Lens(){super(host);setContentDescription("后置相机 · 实物转动指引");}
         @Override protected void onDraw(Canvas c){
             if(image==null||closed)return;
             int w=getWidth(),h=getHeight();
             int gap=wide?d(220):0;
             float iw=image.getWidth(),ih=image.getHeight();
-            // Preserve the sensor aspect ratio. Show the full short dimension
-            // so a cube near the side never loses an outer row to center crop.
-            float scale=Math.min((w-gap)/iw,h/ih);
+            // Portrait starts edge to edge. Back out when either outer
+            // sticker would leave the screen. Retain the widest framing
+            // for this session so a brief occlusion cannot pump the zoom.
+            float fit=Math.min((w-gap)/iw,h/ih);
+            float fill=Math.max((w-gap)/iw,h/ih);
+            if(framing==0)framing=wide?fit:fill;
+            if(scan.located&&scan.side>0||scan.oblique){
+                float radius=scan.side*.5f*(float)(Math.abs(Math.cos(scan.roll))+Math.abs(Math.sin(scan.roll)));
+                float half=radius+Math.abs(scan.x+scan.side*.5f-iw*.5f)+4;
+                float safe=scan.oblique?fit:Math.min((w-gap)*.48f/half,h*.52f/(2*radius));
+                framing=Math.min(framing,Math.max(fit,safe));
+            }
+            float scale=Math.max(fit,Math.min(fill,framing));
             float x=gap+(w-gap-iw*scale)*.5f,y=(h-ih*scale)*.5f;
             bounds.set(x,y,x+iw*scale,y+ih*scale);
             pen.setStyle(Paint.Style.FILL);pen.setColor(WHITE);
             c.drawBitmap(image,null,bounds,pen);
+            vignette(c,w,h);
             if(left()==0){c.drawColor(0x46071826);return;}
-            if(left()<0||dialog)return;
-            float side=scan.located?scan.side:Math.min(iw,ih)*.68f;
+            if(left()<0||dialog||scan.oblique)return;
+            float side=scan.located?scan.side:Math.min(iw*.68f,.72f*(w-gap)/scale);
             float cx=scan.located?scan.x+side*.5f:iw*.5f,cy=scan.located?scan.y+side*.5f:ih*.5f;
             cx=cx*scale+x;cy=cy*scale+y;side*=scale;
             if(shown>=0){

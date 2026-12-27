@@ -8,6 +8,11 @@ struct Fit {
     // True only for a uniform grid supported by both its outline and internal seams.
     bool solidGrid=false;
     Grid grid;
+    // evidence == 1 means an oblique verification-only read, not a square
+    // suitable for drawing a turn cue. A second fully read face, when
+    // present, is in camera row order. Its position wrt grid is U/R/D/L.
+    Grid adjacent;
+    int direction=-1;
 };
 // Search a pair of regularly spaced perpendicular line families. A failed
 // fit leaves the user's guide in charge rather than extrapolating colors.

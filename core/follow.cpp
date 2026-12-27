@@ -101,6 +101,188 @@ static float support(const Pose& a,const uint32_t* p,int w,int h,int n,Lines& li
     }
     return points/(10*n*(n+1));
 }
+// The square detector can miss the dominant face in a two-face view. Look
+// for four longitudinal edges whose spacing shrinks with depth and recover
+// the two converging rims independently. Correct the perspective *before*
+// reading the nine cells. Keep these readings for state checks only: a
+// square guide or a turn arrow on this oblique face would be misleading.
+struct Receding {
+    const uint32_t* p;
+    int w,h;
+    Basis b;
+    bool transposed;
+    // Coordinates in the longitudinal Hough basis, relative to image center.
+    uint32_t at(float u,float v) const {
+        if(transposed)std::swap(u,v);
+        int x=int(w*.5f+u*b.c-v*b.s+.5f), y=int(h*.5f+v*b.c+u*b.s+.5f);
+        return x>=0&&x<w&&y>=0&&y<h?p[y*w+x]:0;
+    }
+    struct Border {int v,value;};
+    static constexpr int maxPeaks=14;
+    // Find cross-line peaks inside a column. Use only local maxima supported
+    // by adjacent scan lines, not a single noisy pixel.
+    int peaks(float u,Border* out) const {
+        int count=0;
+        int limit=std::min(R-4,(transposed?w:h)/2);
+        for(int v=-limit;v<limit;v+=2){
+            int value=0;
+            for(int du=-3;du<=3;du+=3){
+                auto a=at(u+du,v-2),z=at(u+du,v+2);
+                if(a&&z)value+=std::min(75,diff(a,z));
+            }
+            if(value<105)continue;
+            if(count&&v-out[count-1].v<=6){
+                if(value>out[count-1].value)out[count-1]={v,value};
+            }else{
+                if(count==maxPeaks)return 0; // usually fabric, text or a keyboard
+                out[count++]={v,value};
+            }
+        }
+        return count;
+    }
+    struct Quad {
+        float start,width,top,bottom,taper,drop;
+        // The height ratio of the far and near edges fixes the perspective
+        // division along a receding line. Thus all cuts must agree, even
+        // in runs of multiple identical colors.
+        float fraction(float t) const {return t/(taper+(1-taper)*t);}
+        float y(float a,float t) const {return top+a*drop+(bottom-top)*(1-(1-taper)*a)*t;}
+    };
+    int support(const Quad& q) const {
+        int total=0;
+        for(int i:{0,3,1,2})for(int cross=1;cross>=0;--cross){
+            int hits=0;
+            for(int j=0;j<12;j++){
+                float a=q.fraction(cross?(j+.5f)/12:i/3.f);
+                float x=q.start+a*q.width, y=q.y(a,cross?i/3.f:(j+.5f)/12);
+                float du=cross?0:4,dv=cross?5:0;
+                auto a0=at(x-du,y-dv),b0=at(x+du,y+dv);
+                if(!a0||!b0)continue;
+                if(diff(a0,b0)>=35||diff(a0,at(x,y))>=35)++hits;
+            }
+            if(hits<(i%3==0?7:3))return 0;
+            total+=hits;
+        }
+        return total;
+    }
+    bool sample(const Quad& pose,Grid& g) const {
+        thread_local uint32_t tile[96*96];
+        for(int j=0;j<96;j++)for(int i=0;i<96;i++){
+            float u=(i+.5f)/96,v=(j+.5f)/96;
+            if(transposed)std::swap(u,v);
+            float t=pose.fraction(pose.width<0?1-u:u);
+            tile[96*j+i]=at(pose.start+pose.width*t,pose.y(t,v));
+        }
+        g=guided(tile,96,96,3,0,0,96);
+        if(g.robust!=9||g.horizontal<2||g.vertical<2||g.horizontal+g.vertical<7)return false;
+        int mask=0,colors=0;
+        for(int i=0;i<9;i++){
+            if(g.agreement[i]<85)return false;
+            int bit=1<<g.color[i];
+            if(!(mask&bit))++colors;
+            mask|=bit;
+        }
+        return colors>=3;
+    }
+    // A false candidate can straddle the crease, merging columns of
+    // different faces into one grid. Require a second receding plane on
+    // the opposite side of the very same edge with compatible dimensions.
+    int neighbor(const Quad& q,const int* lines,int count,Quad& other) const {
+        float height=q.bottom-q.top;
+        float u=q.width/(height*q.taper);
+        int best=0;
+        for(int i=0;i<count;i++){
+            float width=lines[i]-q.start;
+            if(q.width*width>=0||std::abs(width)<std::max(38.f,.20f*height)
+                    ||std::abs(width)>std::abs(q.width)*1.08f)continue;
+            // The two projected widths divided by their far heights
+            // approximate sin and cos of the yaw. Allow a generous margin
+            // for off-axis perspective and small deviations from level.
+            for(int scale=55;scale<=90;scale+=5){
+                float taper=scale*.01f,v=width/(height*taper);
+                float length=u*u+v*v;
+                if(length<.72f||length>1.36f)continue;
+                for(int bias=-1;bias<=1;bias++){
+                    float drop=(1-taper)*height*.5f+width*.08f*bias;
+                    Quad candidate{q.start,width,q.top,q.bottom,taper,drop};
+                    int score=support(candidate);
+                    if(score>best){other=candidate;best=score;}
+                }
+            }
+        }
+        return best;
+    }
+    int match(float start,float width,const int* lines,int count,Fit& result,int best) const {
+        Border near[maxPeaks],far[maxPeaks];
+        int a=peaks(start+.18f*width,near),z=peaks(start+.87f*width,far);
+        if(a<2||z<2)return best;
+        float side=std::abs(width);
+        Quad pose{};
+        int score=63;
+        for(int i=0;i<a;i++)for(int j=a-1;j>i;j--){
+            float hi=near[j].v-near[i].v;
+            if(hi<1.08f*side||hi>1.77f*side)continue;
+            for(int k=0;k<z;k++)for(int m=z-1;m>k;m--){
+                float low=far[m].v-far[k].v;
+                float drop=(far[k].v-near[i].v)/.69f;
+                float rise=(near[j].v-far[m].v)/.69f;
+                if(std::min(drop,rise)<side*.04f||std::max(drop,rise)>side*.4f)continue;
+                float top=near[i].v-.18f*drop,bottom=near[j].v+.18f*rise;
+                float ratio=(low-.13f*(drop+rise))/(bottom-top);
+                if(ratio<.59f||ratio>.85f)continue;
+                Quad q{start,width,top,bottom,ratio,drop};
+                int s=support(q);
+                if(s>=score){score=s;pose=q;}
+            }
+        }
+        if(score<=63)return best;
+        Quad other{};
+        int paired=neighbor(pose,lines,count,other);
+        if(paired<56||score+paired<=best)return best;
+        Grid g,second;
+        if(!sample(pose,g))return best;
+        bool valid=sample(other,second);
+        if(valid&&((second.color[4]-1)/2==(g.color[4]-1)/2))return best;
+        result.adjacent=valid?second:Grid{};
+        result.direction=valid?(transposed?(width>0?0:2):(width>0?3:1)):-1;
+        float t=pose.fraction(.5f),x=start+width*t,y=pose.y(t,.5f);
+        if(transposed)std::swap(x,y);
+        result.side=int(side);
+        result.x=int(w*.5f+x*b.c-y*b.s-side*.5f+.5f);
+        result.y=int(h*.5f+y*b.c+x*b.s-side*.5f+.5f);
+        result.angle=b.rotation*deg;
+        result.grid=g;
+        result.evidence=1;
+        return score+paired;
+    }
+    int fit(const int* hist,Fit& result,int best)const {
+        int sum=0,bins[D]{};
+        for(int i=0;i<D;i++){
+            sum+=hist[i];if(i>=9)sum-=hist[i-9];
+            if(i>=4)bins[i-4]=sum;
+        }
+        int minSide=std::min(w,h),lines[9],count=0;
+        // Cap the number of hypotheses on cluttered scenes.
+        for(;count<9;count++){
+            int pos=int(std::max_element(bins,bins+D)-bins);
+            if(bins[pos]<minSide*.19f)break;
+            lines[count]=pos-R;
+            std::fill(bins+std::max(0,pos-10),bins+std::min(D,pos+11),0);
+        }
+        for(int i=0;i<std::min(3,count);i++)for(int j=0;j<count;j++){
+            float start=lines[i],width=lines[j]-start;
+            if(std::abs(width)<.32f*minSide||std::abs(width)>.72f*minSide)continue;
+            int mask=0;
+            for(int k=0;k<count;k++){
+                float a=(lines[k]-start)/width;
+                if(a>=.34f&&a<=.49f)mask|=1;
+                if(a>=.66f&&a<=.81f)mask|=2;
+            }
+            if(mask==3)best=match(start,width,lines,count,result,best);
+        }
+        return best;
+    }
+};
 }
 Fit follow(const uint32_t* p,int w,int h,int n,int x,int y,int side){
     Fit out;
@@ -207,6 +389,18 @@ Fit follow(const uint32_t* p,int w,int h,int n,int x,int y,int side){
             out.solidGrid=uniform && out.evidence>=65 && lines.rim>=40 && lines.cut>=20
                     && (clear||narrow) && smoothStickers(square,n,q,p,w,h,g.color[0]);
         }
+    }
+    if(n==3&&out.evidence<78){
+        Fit sideView;
+        // At least 132 of 192 probes across the two perspective grids.
+        // Test both axes in the already computed near-upright Hough bins.
+        int best=131;
+        for(int offset:{0,-1,1,-2,2})for(int d:{0,1}){
+            int i=angles/2+offset;
+            Receding r{p,w,h,axes[i],bool(d)};
+            best=r.fit(votes[i].hist[d],sideView,best);
+        }
+        if(sideView.evidence)return sideView;
     }
     return out;
 }

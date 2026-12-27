@@ -23,6 +23,7 @@ public final class InputActivity extends Ui implements Feed.Listener {
     private LinearLayout colors,cameraBar,lower,end;
     private Board board;
     private Scan scan;
+    private final SolidCapture solidCapture=new SolidCapture();
     private LiveCube model;
     private ScanPose pose;
     private LinearLayout summary;
@@ -40,6 +41,8 @@ public final class InputActivity extends Ui implements Feed.Listener {
     private Practice guide;
     private boolean requestGuide,inReview;
     private int lastUp=-1,upStreak;
+    private byte[] pairChoice;
+    private int pairCount;
     private TextView solveButton;
     private boolean front,video,live,requesting,auto=true,dialog,drag;
     private long savedAt;
@@ -175,7 +178,7 @@ public final class InputActivity extends Ui implements Feed.Listener {
     private void help(){
         dialog=true;
         new AlertDialog.Builder(this).setTitle("看着小魔方翻面")
-            .setMessage("让一个面大致朝向镜头。灰格还没读到，金边代表正在预览，绿边代表该面已收录。点小魔方或已录的缩略图可以核对。\n\n三阶按中心色分面，整颗翻动即可，每面停稳半秒到一秒。二阶没有中心，请按前、右、后、左、上、下顺序翻整颗。采集时不要拧层。\n\n连扫默认开。整面同色也能自动收录，请露出四条边和格缝，停稳约一秒。固定框下的纯色面、重复图案、三阶仅一格不同或边界不清时请点按收录。自动框不合适时可点「自动找框」切换固定框，拖动可以平移。\n\n收齐后会尝试拼合各面的朝向。后置连扫通过校验后会自动进入实景跟练。若有多种拼法，稍微倾斜，露出一条邻面，或点「实景跟练」核对。点「检查八角」可看立体提示。程序只在本机内存处理预览。")
+            .setMessage("让一个面大致朝向镜头。灰格还没读到，金边代表正在预览，绿边代表该面已收录。点小魔方或已录的缩略图可以核对。\n\n三阶按中心色分面，整颗翻动即可，每面停稳半秒到一秒。二阶没有中心，请按前、右、后、左、上、下顺序翻整颗。采集时不要拧层。\n\n连扫默认开。纯色面也能自动收录。让整面入框，停稳约一秒。三阶会检查色块交界处的缝隙，最后一面还会核对前五面的颜色数量。固定框下的纯色面、重复图案、三阶仅一格不同或边界不清时请点按收录。自动框不合适时可点「自动找框」切换固定框，拖动可以平移。\n\n收齐后会尝试拼合各面的朝向。后置连扫通过校验后会自动进入实景跟练。若有多种拼法，稍微倾斜，露出一条邻面，或点「实景跟练」核对。点「检查八角」可看立体提示。程序只在本机内存处理预览。")
             .setPositiveButton("明白",null).setOnDismissListener(d->{dialog=false;resetScan();}).show();
     }
     private void modified(){inReview=false;original=unaligned=null;accepted=false;adjusted=null;pending=null;focus=-1;}
@@ -372,7 +375,7 @@ public final class InputActivity extends Ui implements Feed.Listener {
         feed=new Feed(this,false,front,n,getWindowManager().getDefaultDisplay().getRotation()*90,this);
         feed.start();
     }
-    private void resetScan(){lastUp=-1;upStreak=0;scan.reset();if(save!=null&&video)enabled(save,false);if(board!=null)board.invalidate();}
+    private void resetScan(){pairChoice=null;pairCount=0;lastUp=-1;upStreak=0;scan.reset();solidCapture.reset();if(save!=null&&video)enabled(save,false);if(board!=null)board.invalidate();}
     private void stop(){
         if(feed!=null){feed.close();feed=null;}
         error=null;drag=false;resetScan();board.image=null;
@@ -387,11 +390,28 @@ public final class InputActivity extends Ui implements Feed.Listener {
         board.image.setPixels(pixels,0,w,0,0,w,h);
         long t=SystemClock.elapsedRealtime();
         scan.push(pixels,w,h,cx,cy,SIZES[size],t);
+        if(scan.oblique){
+            // An oblique sample is for verification only. Do not project a
+            // square guide on it, or mix it with square capture evidence.
+            solidCapture.reset();upStreak=0;
+            boolean checking=pending!=null&&auto&&!front&&!inReview&&scan.edge>=0;
+            byte[] choice=checking&&scan.stable?Sight.distinguish(pending,scan.cells,scan.neighbor,scan.edge):null;
+            if(choice!=pairChoice){pairChoice=choice;pairCount=0;}
+            if(choice!=null&&++pairCount>=4){
+                applyOrientation(choice);refresh();pairChoice=null;pairCount=0;
+                if(Puzzle.check(n,state)==0){beginGuide(null);return;}
+            }
+            enabled(save,false);board.invalidate();
+            text(info,checking?"正在核对两个面的朝向":"稍转整颗，让其中一面完整朝向镜头");
+            info.setTextColor(GOLD);return;
+        }
+        pairChoice=null;pairCount=0;
         int f=pose.observed(scan,state,face);
         boolean duplicate=n==2&&f!=face;
         boolean known=scan.filled(state,f);
         boolean good=scan.stable&&!drag;
-        boolean smart=scan.mayAutoSave(state,f,previousFace)&&!duplicate;
+        boolean extra=auto&&solidCapture.push(scan,pixels,state,f,previousFace,t);
+        boolean smart=(extra||scan.mayAutoSave(state,f,previousFace))&&!duplicate;
         boolean possible=scan.fits(state,f);
         boolean recent=t-savedAt<950&&lastMessage!=null;
         boolean complete=doneCount()==6;
@@ -434,15 +454,16 @@ public final class InputActivity extends Ui implements Feed.Listener {
         else if(auto&&!scan.untouched(state,f))status="已有手动填色 · 点按确认替换";
         else if(scan.solid){
             if(!auto||!scan.follow)status="整面同色 · 点「收录"+name(f)+"」";
-            else if(scan.solidGrid)status="已找到纯色面 · 保持一秒自动收录";
-            else {status="请露出四边和格缝，或点「收录"+name(f)+"」";warn=true;}
+            else if(solidCapture.finishing)status="与前五面颜色数量吻合 · 稍停自动收录";
+            else if(scan.solidGrid||solidCapture.watching())status="已找到纯色面 · 保持一秒自动收录";
+            else {status=scan.elapsed<1600?"让整个纯色面入框，停稳一秒":"看不清格缝 · 稍微拉远或点按收录";warn=true;}
         }
         else if(scan.nearSolid)status="仅一格不同 · 请核对后点按收录";
         else if(!scan.aligned||scan.weakGrid)status="边界不明显 · 对准后点按收录";
         else if(auto&&scan.follow&&!scan.located&&!smart)status="用固定框读色 · 保持对准或点按收录";
         else if(auto)status="已稳定 · 即将收录";
         else status="已读清 "+scan.seen+" 格 · 核对后收录";
-        text(info,status);info.setTextColor(!warn&&(recent||complete||good&&possible&&scan.aligned)?MINT:GOLD);
+        text(info,status);info.setTextColor(!warn&&(recent||complete||good&&possible&&(scan.aligned||solidCapture.watching()))?MINT:GOLD);
         text(read,n==2?axes(face):"");
         enabled(save,true);
         text(save,scan.seen==0?"定格核对":duplicate?"仍录为"+Puzzle.LABEL[face]+"面":known?"重录"+name(f):
@@ -560,7 +581,7 @@ public final class InputActivity extends Ui implements Feed.Listener {
                 }
                 float x=(w-image.getWidth()*s)*.5f,y=(h-image.getHeight()*s)*.5f;
                 bounds.set(x,y,w-x,h-y);pen.setColor(WHITE);c.drawBitmap(image,null,bounds,pen);
-                if(scan.side<=0)return;
+                if(scan.side<=0||scan.oblique)return;
                 frame.set(x+s*scan.x,y+s*scan.y,x+s*(scan.x+scan.side),y+s*(scan.y+scan.side));
                 float l=frame.left,t=frame.top,b=frame.bottom,r=frame.right,u=frame.width()/n;
                 c.save();
@@ -574,7 +595,7 @@ public final class InputActivity extends Ui implements Feed.Listener {
                 for(int i=1;i<n;i++){
                     c.drawLine(l+i*u,t,l+i*u,b,pen);c.drawLine(l,t+i*u,r,t+i*u,pen);
                 }
-                pen.setStrokeWidth(dp(2));pen.setColor(scan.stable?(scan.solid&&!scan.solidGrid?GOLD:MINT):WHITE);
+                pen.setStrokeWidth(dp(2));pen.setColor(scan.stable?(scan.solid&&!scan.solidGrid&&!solidCapture.watching()?GOLD:MINT):WHITE);
                 c.drawRoundRect(frame,dp(5),dp(5),pen);
                 float radius=Math.min(dp(13),u*.235f);
                 for(int i=0;i<n*n;i++){

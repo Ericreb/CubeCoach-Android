@@ -7,10 +7,11 @@ final class Scan {
     static final byte[] COLOR={-1,0,3,1,4,2,5};
     static final int[] ORDER={2,1,5,4,0,3};
     final int n;
-    final int[] measurements=new int[36],lastRGB=new int[9];
-    final byte[] cells;
+    final int[] measurements=new int[46],lastRGB=new int[9];
+    final byte[] cells,neighbor=new byte[9];
+    int edge=-1;
     int x,y,side,w,h,seen,streak,quality;
-    boolean aligned,stable,ready,solid,follow,located,weakGrid,nearSolid,solidGrid;
+    boolean oblique,aligned,stable,ready,solid,follow,located,weakGrid,nearSolid,solidGrid;
     float roll;
     int evidence;
     long elapsed;
@@ -19,8 +20,8 @@ final class Scan {
     private float anchorRoll;
     Scan(int order){n=order;cells=new byte[n*n];reset();}
     void reset(){
-        Arrays.fill(cells,(byte)-1);streak=seen=quality=0;
-        elapsed=since=previous=0;aligned=stable=ready=solid=located=weakGrid=nearSolid=solidGrid=false;solidFrames=0;roll=0;evidence=0;
+        edge=-1;Arrays.fill(cells,(byte)-1);streak=seen=quality=0;
+        elapsed=since=previous=0;oblique=aligned=stable=ready=solid=located=weakGrid=nearSolid=solidGrid=false;solidFrames=0;roll=0;evidence=0;
     }
     int target(int requested){return n==3 && cells[4]>=0?cells[4]:requested;}
     void push(int[] pixels,int width,int height,float cx,float cy,float fraction,long time){
@@ -31,10 +32,18 @@ final class Scan {
         if(follow){
             Engine.follow(pixels,w,h,n,x,y,side,measurements);
             x=measurements[30];y=measurements[31];side=measurements[32];
-            roll=measurements[33]/10000f;evidence=measurements[34];located=evidence>0;
+            roll=measurements[33]/10000f;evidence=measurements[34];oblique=evidence==1;located=evidence>1;
         }else{
-            roll=0;evidence=0;located=false;
+            roll=0;evidence=0;oblique=located=false;
             Engine.sample(pixels,w,h,n,x,y,side,measurements);
+        }
+        edge=-1;
+        if(oblique&&n==3&&measurements[45]>=0&&measurements[45]<4){
+            edge=measurements[45];
+            for(int i=0;i<9;i++){
+                neighbor[i]=COLOR[measurements[36+i]];
+                if(neighbor[i]<0)edge=-1;
+            }
         }
         int mask=0;
         boolean same=streak>0 && time-previous<550;
@@ -83,7 +92,7 @@ final class Scan {
             }
             if(solidFrames<10000)solidFrames++;
         }
-        ready=stable&&aligned&&(solid
+        ready=!oblique&&stable&&aligned&&(solid
                 ?solidFrames>=6&&time-solidSince>=720
                 :streak>=6&&elapsed>=(located?510:900)&&!weakGrid&&!nearSolid);
         previous=time;
