@@ -12,11 +12,17 @@ final class GuideArrow {
     private final Paint pen=new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path arrow=new Path();
     private final RectF orbit=new RectF(-318,-318,318,318);
+    private final ArrowLight lineLight,arcLight;
     GuideArrow(){
         pen.setStrokeCap(Paint.Cap.ROUND);
         pen.setStrokeJoin(Paint.Join.ROUND);
         pen.setTypeface(Typeface.DEFAULT_BOLD);
         pen.setTextAlign(Paint.Align.CENTER);
+        Path spine=new Path();
+        spine.moveTo(-361,0);spine.lineTo(361,0);
+        lineLight=new ArrowLight(spine,46);
+        spine.rewind();spine.addArc(orbit,-96,276);
+        arcLight=new ArrowLight(spine,46);
     }
 
     // Work in a 1000-unit square. Apply the camera roll exactly once, and only
@@ -89,13 +95,6 @@ final class GuideArrow {
         stroke(INK,76);c.drawPath(arrow,pen);
         stroke(MINT,46);c.drawPath(arrow,pen);
     }
-    private void pulse(Canvas c,float x,float y,float t){
-        // The guide stays readable when the animation is stopped. The small
-        // highlight repeats without ever moving opposite to the chosen turn.
-        float strength=Math.min(1f,Math.min(t,1f-t)*6);
-        fill(0x00ffffff|((int)(255*strength)<<24));
-        c.drawCircle(x,y,19,pen);
-    }
     private void straight(Canvas c,float t){
         arrow.rewind();
         arrow.moveTo(-361,0);
@@ -104,7 +103,7 @@ final class GuideArrow {
         arrow.lineTo(361,0);
         arrow.lineTo(266,82);
         render(c);
-        pulse(c,-361+722*t,0,t);
+        lineLight.paint(c,t);
     }
     private void arc(Canvas c,float t){
         // End at the leftmost point of the orbit. In Canvas coordinates a
@@ -115,7 +114,6 @@ final class GuideArrow {
         arrow.lineTo(-318,0);
         arrow.lineTo(-218,71);
         render(c);
-        double a=Math.toRadians(-96+276*t);
-        pulse(c,318*(float)Math.cos(a),318*(float)Math.sin(a),t);
+        arcLight.paint(c,t);
     }
 }

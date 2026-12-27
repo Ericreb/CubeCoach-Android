@@ -4,7 +4,6 @@ import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.Rect;
-import android.graphics.Typeface;
 
 /** Single screen-relative sweep for rotating the entire cube. The edge names
  * the side coming into view, so the current face travels the opposite way. */
@@ -15,11 +14,10 @@ final class PivotArrow {
     private final Rect clip=new Rect();
     private final Paint pen=new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path ribbon=new Path();
+    private final ArrowLight light;
 
     PivotArrow(){
         pen.setStrokeJoin(Paint.Join.ROUND);
-        pen.setTypeface(Typeface.DEFAULT_BOLD);
-        pen.setTextAlign(Paint.Align.CENTER);
         // A tapered band spans the whole cube, with no row outline or grid.
         // The head follows the tangent of the sweep near the far silhouette.
         ribbon.moveTo(-100,-14.5f);
@@ -30,6 +28,11 @@ final class PivotArrow {
         ribbon.lineTo(76,5);
         ribbon.quadTo(-13,38,-100,-9.5f);
         ribbon.close();
+        Path spine=new Path();
+        spine.moveTo(-98,-11);
+        spine.quadTo(-13,34,74,0);
+        spine.lineTo(91,-7);
+        light=new ArrowLight(spine,7.2f);
     }
 
     private static float clamp(float x,float lo,float hi){
@@ -48,13 +51,9 @@ final class PivotArrow {
             side=Math.min(w,h)*.68f;
         }
         boolean vertical=(edge&1)==0;
-        String text=LABEL[edge];
-        float font=Math.min(15*dp,Math.min(w*.12f,h*.15f));
-        pen.setTextSize(font);
-        float badgeW=Math.min(w/2,pen.measureText(text)/2+font*.9f);
-        float badgeH=font,space=2*badgeH+7*dp;
-        // Reserve the label before sizing and clamping the sweep. This also
-        // keeps the point in view when the detected face extends offscreen.
+        // Keep the same clearance below the HUD. The instruction is already
+        // in the bottom card, so no duplicate label over the camera feed.
+        float space=2*Math.min(15*dp,Math.min(w*.12f,h*.15f))+7*dp;
         float fit=vertical?Math.min((h-space)/2,2*w):Math.min(w/2,2*(h-space));
         float half=Math.min(fit,Math.max(62*dp,side*.605f));
         float rx=vertical?half*.25f:half,ry=vertical?half:half*.25f;
@@ -70,20 +69,7 @@ final class PivotArrow {
         pen.setColor(NAVY);canvas.drawPath(ribbon,pen);
         pen.setStyle(Paint.Style.FILL);pen.setColor(SKY);
         canvas.drawPath(ribbon,pen);
-        // This glint moves only in the requested direction. It is not a meter.
-        float t=(now%1200)/1200f;
-        float alpha=Math.min(1,Math.min(t,1-t)*7);
-        pen.setColor(0x00ffffff|((int)(255*alpha)<<24));
-        canvas.drawCircle(-100+174*t,-12+t*(92-80*t),2.4f,pen);
+        light.paint(canvas,ArrowLight.phase(now));
         canvas.restoreToCount(save);
-
-        float bx=clamp(cx,clip.left+pad+badgeW,clip.right-pad-badgeW);
-        float by=Math.max(clip.top+pad+badgeH,y-Math.max(ry,side*.5f)-badgeH-7*dp);
-        pen.setColor(NAVY);
-        canvas.drawRoundRect(bx-badgeW,by-badgeH,bx+badgeW,by+badgeH,badgeH,badgeH,pen);
-        pen.setStyle(Paint.Style.STROKE);pen.setStrokeWidth(dp);pen.setColor(SKY);
-        canvas.drawRoundRect(bx-badgeW,by-badgeH,bx+badgeW,by+badgeH,badgeH,badgeH,pen);
-        pen.setStyle(Paint.Style.FILL);
-        canvas.drawText(text,bx,by-(pen.ascent()+pen.descent())*.5f,pen);
     }
 }

@@ -31,7 +31,7 @@ class Ui extends Activity {
         v.setText(s);v.setTextSize(size);v.setTextColor(ink);
         v.setTypeface(bold?Typeface.DEFAULT_BOLD:Typeface.DEFAULT);
         v.setGravity(Gravity.CENTER_VERTICAL);v.setSingleLine(true);
-        v.setIncludeFontPadding(false);v.setAutoSizeTextTypeUniformWithConfiguration(Math.min(size,10),size,1,2);
+        v.setIncludeFontPadding(false);v.setAutoSizeTextTypeUniformWithConfiguration(Math.min(size-1,10),size,1,2);
         return v;
     }
     void style(TextView v,int bg,int ink){v.setBackground(shape(bg,12));v.setTextColor(ink);}
@@ -55,4 +55,53 @@ class Ui extends Activity {
     }
     void enabled(View v,boolean on){v.setEnabled(on);v.setAlpha(on?1f:.42f);}
     void say(String msg){Toast.makeText(this,msg,Toast.LENGTH_SHORT).show();}
+    TextView iconButton(String key,String desc,Runnable run){
+        TextView b=action("",14,run);
+        b.setContentDescription(desc);b.setPadding(0,0,0,0);
+        b.setBackground(new android.graphics.drawable.RippleDrawable(
+                android.content.res.ColorStateList.valueOf(0x35d6eaff),null,shape(WHITE,22)));
+        b.setForeground(new Glyph(key,WHITE,dp(22)));b.setForegroundGravity(Gravity.CENTER);
+        return b;
+    }
+    void accent(TextView b){
+        GradientDrawable d=new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                new int[]{0xff92f1d5,0xff64e6bf,0xff54dcbb});
+        d.setCornerRadius(dp(17));b.setBackground(d);b.setTextColor(DARK);
+    }
+    android.app.Dialog showMenu(String title,String[] labels,Runnable[] actions){
+        android.app.Dialog dialog=new android.app.Dialog(this);
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        LinearLayout body=box(false);
+        body.setPadding(dp(21),dp(12),dp(21),dp(24));
+        GradientDrawable panel=shape(0xff152236,0);
+        float r=dp(25);panel.setCornerRadii(new float[]{r,r,r,r,0,0,0,0});
+        body.setBackground(panel);
+        LinearLayout bar=add(body,box(true),-1,46,0,0);
+        add(bar,label(title,19,WHITE,true),0,-1,1,0);
+        add(bar,iconButton("close","关闭",dialog::dismiss),42,42,0,0);
+        for(int i=0;i<labels.length;i++){
+            final int k=i;
+            if(i>0){View divider=new View(this);divider.setBackgroundColor(0x14c8e3ff);
+                body.addView(divider,new LinearLayout.LayoutParams(-1,1));}
+            TextView option=action(labels[i],16,()->{dialog.dismiss();actions[k].run();});
+            option.setGravity(Gravity.CENTER_VERTICAL|Gravity.START);
+            String t=labels[i];boolean danger=t.startsWith("清空")||t.startsWith("重新扫描")||t.startsWith("恢复六面");
+            option.setBackgroundColor(Color.TRANSPARENT);option.setTextColor(danger?0xffffa6aa:WHITE);
+            option.setTypeface(Typeface.DEFAULT);
+            option.setCompoundDrawablesWithIntrinsicBounds(null,null,new Glyph("forward",MUTED,dp(16)),null);
+            add(body,option,-1,54,0,0);
+        }
+        ScrollView scroller=new ScrollView(this);
+        scroller.addView(body,new FrameLayout.LayoutParams(-1,-2));
+        dialog.setContentView(scroller);dialog.setCanceledOnTouchOutside(true);
+        Window window=dialog.getWindow();
+        window.setGravity(Gravity.BOTTOM);
+        window.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
+        window.setDimAmount(.55f);
+        window.setWindowAnimations(android.R.style.Animation_Dialog);
+        dialog.show();
+        int width=Math.min(getResources().getDisplayMetrics().widthPixels,dp(540));
+        window.setLayout(width,WindowManager.LayoutParams.WRAP_CONTENT);
+        return dialog;
+    }
 }

@@ -18,9 +18,14 @@ public final class InputActivity extends Ui implements Feed.Listener {
     private byte[] state,source,previousFace,original;
     private int n,face=2,chosen=0,size,latest=-1;
     private float cx=.5f,cy=.5f;
-    private final TextView[] tabs=new TextView[6],palette=new TextView[6];
-    private TextView title,load,clear,info,orientation,read,shoot,flip,fill,autoButton,save;
-    private LinearLayout colors,cameraBar,lower,end;
+    private final TextView[] palette=new TextView[6];
+    private TextView title,info,orientation,save,caption,aux,manualAux,manualSubmit,orderTwo,orderThree;
+    private LinearLayout colors,cameraBar,manualActions,lower;
+    private boolean fromAR,oldAuto;
+    private int retaking=-1,previousTarget=2;
+    private final int[] sequence=Scan.ORDER.clone();
+    private Bundle otherOrder;
+    private android.app.Dialog blocking;
     private Board board;
     private Scan scan;
     private final SolidCapture solidCapture=new SolidCapture();
@@ -29,10 +34,9 @@ public final class InputActivity extends Ui implements Feed.Listener {
     private MetricsBar metrics;
     private ScanPose pose;
     private final VisualPose livePose=new VisualPose();
-    private LinearLayout summary;
-    private TextView viewed,modeText,progress,progressLabel,frameMode,followingHint;
+    private TextView viewed,modeText,progress,followingHint,read;
     private final MiniFace[] chips=new MiniFace[6];
-    private LinearLayout manualBar,film;
+    private LinearLayout orderBar,film;
     private int focus=-1;
     private byte[] unaligned;
     private boolean accepted;
@@ -56,127 +60,226 @@ public final class InputActivity extends Ui implements Feed.Listener {
         WindowManager.LayoutParams params=getWindow().getAttributes();
         params.preferredRefreshRate=Math.max(60f,getWindowManager().getDefaultDisplay().getRefreshRate());
         getWindow().setAttributes(params);
-        n=getIntent().getIntExtra("n",3);
+        n=saved!=null?saved.getInt("order",3):getIntent().getIntExtra("n",3);
         if(n!=2&&n!=3)n=3;
+        fromAR=getIntent().getBooleanExtra("fromAR",getIntent().getBooleanExtra("camera",false));
         source=getIntent().getByteArrayExtra("cube");
         if(source==null||source.length!=6*n*n)source=Puzzle.clean(n);
         state=new byte[6*n*n];scan=new Scan(n);scan.follow=true;pose=new ScanPose(n);blank();
         video=getIntent().getBooleanExtra("camera",false);
         if(saved!=null){
-            face=saved.getInt("face");chosen=saved.getInt("color");state=saved.getByteArray("state");
-            front=saved.getBoolean("front");video=saved.getBoolean("video");size=saved.getInt("size");latest=saved.getInt("latest",-1);
-            auto=saved.getBoolean("auto",true);scan.follow=saved.getBoolean("track",true);
-            unaligned=saved.getByteArray("raw");adjusted=saved.getString("adjusted");
-            accepted=saved.getBoolean("accepted");focus=saved.getInt("focus",-1);
-            original=saved.getByteArray("original");previousFace=saved.getByteArray("prev");
+            restoreDraft(saved);
+            video=saved.getBoolean("video");otherOrder=saved.getBundle("other");
+            retaking=saved.getInt("retaking",-1);oldAuto=saved.getBoolean("oldAuto",true);previousTarget=saved.getInt("previousTarget",2);
+        }else if(!fromAR&&!video){
+            state=source.clone();chosen=face;
         }
         stack=new FrameLayout(this);stack.setFitsSystemWindows(true);stack.setBackgroundColor(BG);
         setContentView(stack);
         LinearLayout root=editor=box(false);
         stack.addView(editor,new FrameLayout.LayoutParams(-1,-1));
         boolean wide=getResources().getConfiguration().orientation==2;
-        boolean compact=getResources().getConfiguration().screenHeightDp<640;
-        LinearLayout hdr=add(root,box(true),-1,46,0,0);
-        hdr.setPadding(dp(12),0,dp(12),0);
-        add(hdr,action("返回",13,this::finish),46,33,0,0);
-        title=add(hdr,label("",18,WHITE,true),0,-1,1,9);
-        load=add(hdr,action("载入当前",12,()->{
-            if(original!=null){state=original;original=null;refresh();say("已撤销模拟修正");}
-            else if(unaligned!=null){state=unaligned;modified();accepted=true;refresh();say("已恢复收录时的图案");}
-            else confirmReplace("载入主界面的六面颜色？",()->{modified();state=source.clone();previousFace=null;latest=-1;refresh();});
-        }),66,33,0,4);
-        clear=add(hdr,action("清空",12,()->confirmReplace("清除已录入的六面？",()->{blank();refresh();})),43,33,0,4);
-        add(hdr,action("?",15,this::help),32,33,0,4);
+        int height=getResources().getConfiguration().screenHeightDp;
+        boolean compact=height<650;
+        int gap=compact?8:14,sidePad=wide?12:18;
+        LinearLayout hdr=add(root,box(true),-1,compact?48:56,0,0);
+        hdr.setPadding(dp(sidePad-6),0,dp(sidePad-6),0);
+        add(hdr,iconButton("back","返回",this::onBackPressed),44,44,0,0);
+        title=add(hdr,label("",18,WHITE,true),0,-1,1,0);title.setGravity(Gravity.CENTER);
+        add(hdr,iconButton("more","更多操作",this::options),44,44,0,0);
         LinearLayout body=add(root,box(wide),-1,0,1,0);
+        body.setPadding(dp(sidePad),dp(wide?0:4),dp(sidePad),dp(compact?10:20));
         LinearLayout top=add(body,box(false),wide?0:-1,wide?-1:0,1,0);
-        top.setPadding(dp(11),0,dp(11),0);
-        int screen=getResources().getConfiguration().screenHeightDp;
-        int cubeHeight=wide?Math.max(92,Math.min(164,screen-270)):Math.max(98,Math.min(186,Math.round(screen*.195f)));
-        LinearLayout side=wide?add(body,box(false),0,-1,1,0):null;
-        if(wide)side.setPadding(0,0,dp(10),0);
-        summary=add(wide?side:top,box(true),-1,cubeHeight,0,0);
-        summary.setPadding(dp(9),dp(2),dp(9),dp(2));
-        summary.setBackground(shape(PANEL,18));
-        LinearLayout left=add(summary,box(false),0,-2,1,0);
-        centered(left,"已收录",12,MUTED,false,21);
-        progress=centered(left,"0 / 6",20,WHITE,true,31);
-        progressLabel=centered(left,"0 / 54 格",12,MUTED,false,23);
-        model=add(summary,new LiveCube(this),0,-1,1.76f,0);
-        LinearLayout right=add(summary,box(false),0,-2,1,0);
-        modeText=centered(right,"准备扫描",12,MUTED,false,21);
-        viewed=centered(right,"",17,WHITE,true,31);
-        followingHint=centered(right,"",12,MINT,false,23);
-        model.setOnClickListener(v->{
-            if(video){if(pose.face>=0)face=pose.face;edit();}
-            else {frameMode.performClick();}
-        });
-        metrics=add(top,new MetricsBar(this,model),-1,22,0,3);
-        film=add(top,box(true),-1,wide?32:40,0,4);
-        LinearLayout bar=manualBar=add(top,box(true),-1,35,0,0);
+        LinearLayout side=wide?add(body,box(false),0,-1,1,12):top;
+        LinearLayout overview=add(side,box(true),-1,compact?40:44,0,0);
+        orderBar=add(overview,box(true),138,-1,0,0);
+        orderBar.setBackground(shape(PANEL,14));orderBar.setPadding(dp(3),dp(3),dp(3),dp(3));
+        orderTwo=item(orderBar,"二阶",14,()->switchOrder(2),0);
+        orderThree=item(orderBar,"三阶",14,()->switchOrder(3),3);
+        orientation=add(overview,label("",15,WHITE,true),0,-1,1,0);
+        progress=add(overview,label("",16,MINT,true),0,-1,1,6);
+        progress.setGravity(Gravity.CENTER_VERTICAL|Gravity.END);
+        film=add(side,box(true),-1,compact?39:46,0,gap);
+        // Keep the original preview/metrics sinks for measured() without giving
+        // engineering diagnostics a row in the normal scan layout.
+        model=new LiveCube(this);metrics=new MetricsBar(this,model);
+        modeText=label("",12,MUTED,false);viewed=label("",12,MUTED,false);followingHint=label("",12,MUTED,false);read=label("",12,MUTED,false);
         for(int k=0;k<6;k++){
-            final int f=Scan.ORDER[k];
-            tabs[f]=item(bar,Puzzle.LABEL[f],13,()->{face=f;focus=-1;resetScan();refresh();},k==0?0:4);
-            MiniFace ch=chips[f]=add(film,new MiniFace(f),0,-1,1,k==0?0:4);
+            final int f=k;
+            MiniFace ch=chips[k]=add(film,new MiniFace(f),0,-1,1,k==0?0:5);
             ch.setOnClickListener(v->{
-                face=f;focus=-1;
-                if(scan.filled(state,f))edit();
-                else{pose.clear();resetScan();refresh();}
+                int target=video?sequence[f]:Scan.ORDER[f];
+                if(video){if(scan.filled(state,target))review(target);}
+                else selectManual(target);
             });
         }
-        orientation=add(top,label("",14,WHITE,true),-1,33,0,0);orientation.setGravity(Gravity.CENTER);
-        board=add(top,new Board(),-1,0,1,0);
-        info=add(top,label("",13,MUTED,false),-1,32,0,0);info.setGravity(Gravity.CENTER);
-        lower=add(wide?side:body,box(false),-1,wide?0:(compact?162:185),wide?1:0,0);
-        lower.setPadding(dp(wide?0:11),dp(wide?6:0),dp(wide?0:11),dp(8));
-        LinearLayout controls=add(lower,box(true),-1,0,1,0);
-        shoot=item(controls,"用相机",14,()->{if(video){
-            if(latest>=0&&!scan.filled(state,face))face=latest;
-            edit();
-        }else{
-            if(n==2&&focus<0&&scan.filled(state,face)&&doneCount()<6)face=scan.next(state,face);
-            video=true;useCamera();
-        }},0);
-        flip=item(controls,"转 90°",14,()->{if(video){front=!front;startCamera();}else rotating();},5);
-        fill=item(controls,"整面填色",14,()->{
-            if(video){
-                if(scan.follow)scan.follow=false;
-                else if(size==2){scan.follow=true;size=0;}else size++;
-                cx=cy=.5f;resetScan();refresh();
-            }
-            else {for(int i=0;i<n*n;i++)paintCell(i);refresh();}
-        },5);
-        colors=add(lower,box(true),-1,0,1.1f,7);
+        if(wide)add(side,new View(this),-1,0,1,0);
+        FrameLayout preview=add(top,new FrameLayout(this),-1,0,1,wide?0:gap);
+        preview.setBackground(shape(PANEL,20));preview.setClipToOutline(true);
+        board=new Board();preview.addView(board,new FrameLayout.LayoutParams(-1,-1));
+        caption=label("",12,WHITE,false);
+        caption.setBackground(shape(0xb30b1220,12));caption.setPadding(dp(10),0,dp(10),0);
+        FrameLayout.LayoutParams tag=new FrameLayout.LayoutParams(-2,dp(26),Gravity.TOP|Gravity.START);
+        tag.leftMargin=dp(9);tag.topMargin=dp(9);preview.addView(caption,tag);
+        info=add(side,label("",14,WHITE,true),-1,compact?32:40,0,wide?3:4);
+        info.setGravity(Gravity.CENTER);
+        lower=add(wide?side:body,box(false),-1,-2,0,wide?0:4);
+        colors=add(lower,box(true),-1,compact?40:50,0,0);
         for(int i=0;i<6;i++){
             int k=i;
-            palette[k]=item(colors,Puzzle.COLORS[k],12,()->{chosen=k;refresh();},k==0?0:4);
+            palette[k]=item(colors,Puzzle.COLORS[k],14,()->{chosen=k;refresh();},k==0?0:6);
         }
-        cameraBar=add(lower,box(true),-1,0,1.18f,7);
-        autoButton=item(cameraBar,"自动连扫",13,()->{auto=!auto;resetScan();refresh();},0);
-        save=add(cameraBar,action("收录本面",16,()->capture(false)),0,-1,1.55f,6);
-        selected(save,true);
-        read=add(lower,label("",13,MUTED,false),-1,32,0,0);read.setGravity(Gravity.CENTER);
-        end=add(lower,box(true),-1,0,1,0);
-        frameMode=item(end,"下一面",13,()->{
-            int i=0;while(Scan.ORDER[i]!=face)i++;
-            face=Scan.ORDER[(i+1)%6];focus=-1;pose.clear();resetScan();refresh();
-        },0);
-        item(end,"检查八角",13,this::doctor,5);
-        TextView done=solveButton=add(end,action("校验并求解",14,this::commit),0,-1,1.42f,5);
-        selected(done,true);
+        int h=compact?46:54;
+        cameraBar=add(lower,box(true),-1,h,0,0);
+        aux=add(cameraBar,action("手动填色",14,this::cameraAux),0,-1,1,0);style(aux,Color.TRANSPARENT,MUTED);
+        save=add(cameraBar,action("收录本面",15,this::take),0,-1,1.45f,8);
+        solveButton=add(cameraBar,action("开始 AR 还原",15,this::commit),0,-1,1.45f,8);
+        accent(solveButton);
+        solveButton.setCompoundDrawablesWithIntrinsicBounds(new Glyph("play",DARK,dp(18)),null,null,null);
+        solveButton.setPadding(dp(12),0,dp(12),0);
+        manualActions=add(lower,box(true),-1,h,0,gap);
+        manualAux=add(manualActions,action("",14,()->{if(fromAR)returnToScan();else clearAll();}),0,-1,1,0);
+        manualSubmit=add(manualActions,action("",15,this::submitEditor),0,-1,1.55f,8);
+        accent(manualSubmit);
         refresh();
         if(saved!=null&&saved.getByteArray("guide")!=null){
             beginGuide(saved);
         }
     }
-    private TextView centered(LinearLayout p,String label,int sp,int ink,boolean bold,int h){
-        TextView t=add(p,label(label,sp,ink,bold),-1,h,0,0);t.setGravity(Gravity.CENTER);return t;
+    private void freeze(android.app.Dialog popup){
+        dialog=true;blocking=popup;
+        popup.setOnDismissListener(d->{
+            if(blocking!=d)return;
+            dialog=false;blocking=null;
+            if(video&&guide==null&&!isFinishing()&&!isDestroyed())resetScan();
+        });
     }
     private void confirmReplace(String question,Runnable what){
         boolean empty=true;
         for(int f=0;f<6;f++)if(!scan.untouched(state,f))empty=false;
         if(empty){what.run();return;}
-        new AlertDialog.Builder(this).setTitle(question).setMessage("此操作会替换当前录入的颜色。")
-            .setNegativeButton("取消",null).setPositiveButton("确定",(d,i)->what.run()).show();
+        freeze(new AlertDialog.Builder(this).setTitle(question).setMessage("此操作会替换当前录入的颜色。")
+            .setNegativeButton("取消",null).setPositiveButton("确定",(d,i)->what.run()).show());
+    }
+    private void clearAll(){
+        confirmReplace(video?"重新扫描？":"清空六面？",()->{
+            cancelRetake();blank();resetScan();refresh();
+        });
+    }
+    private void selectManual(int f){
+        face=f;focus=-1;chosen=f;pose.clear();resetScan();refresh();
+    }
+    private void cameraAux(){
+        if(retaking>=0){cancelRetake();resetScan();refresh();return;}
+        if(latest>=0&&!scan.filled(state,face))face=latest;
+        edit();
+    }
+    private void take(){
+        if(retaking>=0&&n==3&&scan.cells[4]!=retaking&&error==null){
+            say("请对准选中面的中心色");return;
+        }
+        capture(false);
+    }
+    private void cancelRetake(){
+        if(retaking<0)return;
+        retaking=-1;auto=oldAuto;face=previousTarget;
+    }
+    private void review(int f){
+        MiniFace tile=new MiniFace(f,true);
+        FrameLayout area=new FrameLayout(this);
+        int size=dp(Math.min(164,getResources().getConfiguration().screenHeightDp/3));
+        area.addView(tile,new FrameLayout.LayoutParams(size,size,Gravity.CENTER));
+        int index=0;while(index<6&&sequence[index]!=f)index++;
+        freeze(new AlertDialog.Builder(this).setTitle("核对第 "+(index+1)+" 面").setView(area)
+            .setNegativeButton("取消",null)
+            .setNeutralButton("重拍",(d,i)->{
+                cancelRetake();previousTarget=face;oldAuto=auto;retaking=face=f;auto=false;focus=-1;
+                pose.clear();resetScan();refresh();
+            })
+            .setPositiveButton("手动修正",(d,i)->{cancelRetake();face=f;focus=-1;edit();}).show());
+    }
+    private void returnToScan(){
+        if(n==2&&focus<0&&scan.filled(state,face)&&doneCount()<6)face=scan.next(state,face);
+        useCamera();
+    }
+    private boolean arAvailable(){
+        return fromAR&&!front&&checkSelfPermission(Manifest.permission.CAMERA)==PackageManager.PERMISSION_GRANTED;
+    }
+    private void submitEditor(){
+        if(doneCount()<6){
+            int target=scan.next(state,face);
+            if(face==target||scan.filled(state,target))say("请补全当前面");
+            else selectManual(target);
+            return;
+        }
+        requestGuide=arAvailable();inspect(true);
+    }
+    private void restoreColors(){
+        if(original!=null){state=original;original=null;refresh();say("已撤销模拟修正");}
+        else if(unaligned!=null){state=unaligned;modified();accepted=true;refresh();say("已恢复收录时的图案");}
+        else confirmReplace("载入当前虚拟魔方的配色？",()->{modified();state=source.clone();previousFace=null;latest=-1;refresh();});
+    }
+    private void options(){
+        java.util.ArrayList<String> rows=new java.util.ArrayList<>();
+        java.util.ArrayList<Runnable> actions=new java.util.ArrayList<>();
+        if(video){
+            if(retaking<0){
+                rows.add("自动连扫    ·    "+(auto?"已开启":"已关闭"));
+                actions.add(()->{auto=!auto;resetScan();refresh();});
+            }
+            rows.add(front?"切换至后置相机":"切换至前置相机");
+            actions.add(()->{front=!front;startCamera();});
+            rows.add(scan.follow?"切换到固定框":"切换到自动找框");
+            actions.add(()->{scan.follow=!scan.follow;size=0;cx=cy=.5f;resetScan();refresh();});
+            if(!scan.follow){
+                rows.add("调整固定框大小    ·    "+Math.round(100*SIZES[size])+"%");
+                actions.add(()->{size=(size+1)%SIZES.length;cx=cy=.5f;resetScan();refresh();});
+            }
+        }else{
+            if(original!=null||unaligned!=null||!fromAR){
+                rows.add(original!=null?"撤销修正":unaligned!=null?"撤销拼合":"载入当前配色");
+                actions.add(this::restoreColors);
+            }
+            rows.add("整面填"+Puzzle.COLORS[chosen]+"色");actions.add(()->{for(int i=0;i<n*n;i++)paintCell(i);refresh();});
+            rows.add("当前面顺时针转 90°");actions.add(this::rotating);
+        }
+        if(retaking<0){
+            rows.add("检查八角");actions.add(this::doctor);
+            if(video||fromAR){rows.add(video?"重新扫描":"清空六面");actions.add(this::clearAll);}
+        }
+        rows.add("使用说明");actions.add(this::help);
+        freeze(showMenu(video?"扫描选项":"填色工具",rows.toArray(new String[0]),actions.toArray(new Runnable[0])));
+    }
+    // The two tabs keep independent drafts. Stop the old feed before the
+    // board changes size so no frame is delivered to the other order.
+    private void switchOrder(int order){
+        if(order==n||guide!=null||!video)return;
+        cancelRetake();stop();
+        Bundle old=new Bundle();saveDraft(old);
+        n=order;scan=new Scan(n);scan.follow=true;pose=new ScanPose(n);
+        source=Puzzle.clean(n);state=new byte[6*n*n];
+        size=0;cx=cy=.5f;lastMessage=null;chosen=0;blank();
+        System.arraycopy(Scan.ORDER,0,sequence,0,6);
+        if(otherOrder!=null)restoreDraft(otherOrder);
+        otherOrder=old;useCamera();
+    }
+    private void restoreDraft(Bundle b){
+        face=b.getInt("face",2);chosen=b.getInt("color");state=b.getByteArray("state");
+        front=b.getBoolean("front");size=b.getInt("size");latest=b.getInt("latest",-1);
+        auto=b.getBoolean("auto",true);scan.follow=b.getBoolean("track",true);
+        unaligned=b.getByteArray("raw");adjusted=b.getString("adjusted");
+        accepted=b.getBoolean("accepted");focus=b.getInt("focus",-1);
+        original=b.getByteArray("original");previousFace=b.getByteArray("prev");
+        inReview=b.getBoolean("inReview");int[] seq=b.getIntArray("sequence");
+        if(seq!=null)System.arraycopy(seq,0,sequence,0,6);
+    }
+    private void saveDraft(Bundle b){
+        b.putInt("order",n);b.putInt("face",face);b.putInt("color",chosen);b.putByteArray("state",state);
+        b.putBoolean("auto",auto);b.putBoolean("track",scan.follow);b.putByteArray("raw",unaligned);
+        b.putString("adjusted",adjusted);b.putBoolean("accepted",accepted);b.putInt("focus",focus);
+        b.putBoolean("front",front);b.putBoolean("video",video);b.putInt("size",size);b.putInt("latest",latest);
+        b.putByteArray("original",original);b.putByteArray("prev",previousFace);
+        b.putBoolean("inReview",inReview);b.putIntArray("sequence",sequence.clone());
     }
     private void blank(){
         Arrays.fill(state,(byte)-1);
@@ -184,10 +287,12 @@ public final class InputActivity extends Ui implements Feed.Listener {
         modified();previousFace=null;latest=-1;face=2;savedAt=0;pose.clear();
     }
     private void help(){
-        dialog=true;
-        new AlertDialog.Builder(this).setTitle("看着小魔方翻面")
-            .setMessage("让一个面大致朝向镜头。灰格还没读到，金边代表正在预览，绿边代表该面已收录。点小魔方或已录的缩略图可以核对。\n\n三阶按中心色分面。自动找框连扫时，可保持这一面朝前，挪动手指露出问号处。绿圈代表刚才已看清的格子，九格读齐会自动收录。二阶没有中心，请按前、右、后、左、上、下顺序翻整颗。采集时不要拧层。\n\n连扫默认开。纯色面也能自动收录。让整面入框，停稳约一秒。三阶会检查色块交界处的缝隙，最后一面还会核对前五面的颜色数量。固定框下的纯色面、重复图案、三阶仅一格不同或边界不清时请点按收录。自动框不合适时可点「自动找框」切换固定框，拖动可以平移。\n\n收齐后会尝试拼合各面的朝向。后置连扫通过校验后会自动进入实景跟练。若有多种拼法，稍微倾斜，露出一条邻面，或点「实景跟练」核对。点「检查八角」可看立体提示。程序只在本机内存处理预览。")
-            .setPositiveButton("明白",null).setOnDismissListener(d->{dialog=false;resetScan();}).show();
+        freeze(new AlertDialog.Builder(this).setTitle(video?"扫描说明":"填色说明")
+            .setMessage(video?
+                (n==3?"从任意一面开始，扫齐六面。中心色决定它是哪一面，换面不用按顺序。":"任选一面作为正面。按前、右、后、左、上、下的顺序翻动整颗魔方。")+
+                "\n\n让一整面入框并停稳，换面时不要拧动单层。问号表示尚未看清，可挪动手指。需要时点右下角收录，点上方缩略图可核对、重拍或修正。\n\n遇到多个可行朝向，略微倾斜魔方露出邻面。后置连扫校验通过后直接进入 AR 还原，前置相机使用 3D 还原。":
+                "点上方缩略图选面，按照方位提示选色、点格子。三阶的中心色固定。可通过更多操作旋转当前面、整面填色或检查八角。")
+            .setPositiveButton("知道了",null).show());
     }
     private void modified(){inReview=false;original=unaligned=null;accepted=false;adjusted=null;pending=null;focus=-1;}
     private void paintCell(int i){if(!(n==3&&i==4)){modified();state[face*n*n+i]=(byte)chosen;}}
@@ -205,64 +310,84 @@ public final class InputActivity extends Ui implements Feed.Listener {
     private int active=-1;
     private void indicate(int f){
         if(active==f)return;
-        active=f;orientation.setText(axes(f));for(MiniFace c:chips)c.invalidate();
-        for(int i=0;i<6;i++)selected(tabs[i],f==i);
+        active=f;
+        if(!video){orientation.setText((n==2?"二阶":"三阶")+" · "+name(f));for(MiniFace c:chips)c.invalidate();}
     }
     private void refresh(){
         if(board==null)return;
-        int[] counts=new int[6];int filled=0;
-        for(byte s:state)if(s>=0){counts[s]++;filled++;}
-        for(int f=0;f<6;f++)tabs[f].setText(Puzzle.LABEL[f]+(scan.filled(state,f)?" ✓":""));
-        active=-1;indicate(face);
-        title.setText(video?"相机录入":"六面录入");
-        summary.setVisibility(View.VISIBLE);
-        metrics.setVisibility(video?View.VISIBLE:View.GONE);
-        film.setVisibility(video?View.VISIBLE:View.GONE);
-        manualBar.setVisibility(video?View.GONE:View.VISIBLE);
-        orientation.setVisibility(video?View.GONE:View.VISIBLE);
-        solveButton.setText(video&&!front?"实景跟练":"校验并求解");
-        boolean compactCamera=video&&n==3;
-        read.setVisibility(compactCamera?View.GONE:View.VISIBLE);
-        LinearLayout.LayoutParams lp=(LinearLayout.LayoutParams)end.getLayoutParams();
-        lp.topMargin=dp(compactCamera?7:0);end.setLayoutParams(lp);
-        if(getResources().getConfiguration().orientation!=2){
-            boolean compact=getResources().getConfiguration().screenHeightDp<640;
-            LinearLayout.LayoutParams hp=(LinearLayout.LayoutParams)lower.getLayoutParams();
-            hp.height=dp(compactCamera?(compact?143:161):(compact?162:185));lower.setLayoutParams(hp);
+        int total=doneCount();
+        if(n==3){
+            // Presentation order only. The canonical six face indices are unchanged.
+            int at=0;
+            for(int i=0;i<6;i++)if(scan.filled(state,sequence[i])){
+                int f=sequence[i];System.arraycopy(sequence,at,sequence,at+1,i-at);sequence[at++]=f;
+            }
         }
-        frameMode.setText("下一面");
-        frameMode.setVisibility(video&&n==3?View.GONE:View.VISIBLE);
-        progress.setText(doneCount()+" / 6");
-        int scanned=filled;
-        if(n==3)for(int f=0;f<6;f++)if(scan.untouched(state,f))scanned--;
-        progressLabel.setText(scanned+" / "+state.length+" 格");
+        active=-1;indicate(face);
+        title.setText(video?"AR 还原":"手动填色");
+        selected(orderTwo,n==2);selected(orderThree,n==3);
+        orderBar.setVisibility(video?View.VISIBLE:View.GONE);
+        orientation.setVisibility(video?View.GONE:View.VISIBLE);
+        progress.setText(total+" / 6 面");
+        for(int i=0;i<6;i++){
+            int f=video?sequence[i]:Scan.ORDER[i];
+            boolean full=scan.filled(state,f);
+            chips[i].setEnabled(!video||full);
+            chips[i].setContentDescription(video?(full?"核对第 "+(i+1)+" 面":"未收录"):name(f)+(full?"，已填好":""));
+            chips[i].invalidate();
+        }
         int visible=video&&pose.face>=0?pose.face:face;
         showModel(visible,null,video&&pose.face>=0?pose.turns:0,0);
-        for(MiniFace ch:chips)ch.invalidate();
-        load.setVisibility(video?View.GONE:View.VISIBLE);clear.setVisibility(video?View.GONE:View.VISIBLE);
-        load.setText(original!=null?"撤销修正":unaligned!=null?"撤销拼合":"载入当前");
-        cameraBar.setVisibility(video?View.VISIBLE:View.GONE);colors.setVisibility(video?View.GONE:View.VISIBLE);
+        colors.setVisibility(video?View.GONE:View.VISIBLE);
+        cameraBar.setVisibility(video?View.VISIBLE:View.GONE);
+        manualActions.setVisibility(video?View.GONE:View.VISIBLE);
+        caption.setVisibility(video?View.VISIBLE:View.GONE);updateCaption();
         for(int f=0;f<6;f++){
-            palette[f].setText((chosen==f?"✓ ":"")+Puzzle.COLORS[f]+counts[f]);
-            style(palette[f],Puzzle.INK[f],DARK);
-            palette[f].setAlpha(chosen==f?1f:.78f);
+            palette[f].setText(Puzzle.COLORS[f]);
+            android.graphics.drawable.GradientDrawable d=shape(Puzzle.INK[f],12);
+            if(chosen==f)d.setStroke(dp(3),f==0?MINT:WHITE);
+            palette[f].setBackground(d);palette[f].setTextColor(DARK);
+            palette[f].setSelected(chosen==f);
+            palette[f].setAlpha(chosen==f?1f:.8f);
         }
-        shoot.setText(video?"核对填色":"用相机");flip.setText(video?(front?"换后置":"换前置"):"转 90°");
-        fill.setText(video?(scan.follow?"自动找框":"框 "+Math.round(100*SIZES[size])+"%"):"整面填色");
-        autoButton.setText(auto?"连扫 · 开":"连扫 · 关");selected(autoButton,auto);
         getWindow().setFlags(video?WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON:0,WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        info.setTextColor(MUTED);read.setTextColor(original!=null?GOLD:MUTED);
+        info.setTextColor(MUTED);
         if(video){
-            info.setText(error!=null?error:"让色块中心对准圆点，可拖动取景框");
-            read.setText("下一面建议拍 "+name(face)+" · 只翻整颗，别拧层");
-            save.setText(error==null?"等待画面":"重试镜头");enabled(save,error!=null);
+            boolean ready=total==6&&retaking<0&&error==null;
+            solveButton.setVisibility(ready?View.VISIBLE:View.GONE);
+            solveButton.setText(front?"查看 3D 还原":inReview?"继续 AR 还原":"开始 AR 还原");
+            save.setVisibility(ready?View.GONE:View.VISIBLE);
+            aux.setText(retaking>=0?"取消重拍":"手动填色");
+            boolean manual=!auto||error!=null;
+            if(manual)accent(save);else style(save,0xff1a2c42,WHITE);
+            save.setPadding(dp(15),0,dp(15),0);
+            save.setCompoundDrawablesWithIntrinsicBounds(new Glyph("camera",manual?DARK:MINT,dp(19)),null,null,null);
+            info.setText(error!=null?error:scanPrompt());
+            save.setText(error==null?(retaking>=0?"重拍这一面":"收录本面"):"重试镜头");enabled(save,error!=null);
         }else{
-            info.setText(focus>=0?"请核对圈出的格子 · 选色后点格子修改":adjusted!=null?adjusted:"选颜色再点格子，点模型换面");
-            read.setText(original!=null?"模拟修正中 · 核对实物后再按解法操作":"已填 "+filled+" / "+state.length+" 格    每色应有 "+n*n+" 格");
+            manualAux.setText(fromAR?"返回扫描":"清空六面");
+            manualSubmit.setText(total<6?"下一面":arAvailable()?"开始 AR 还原":"查看 3D 还原");
+            info.setText(focus>=0?"请核对圈出的格子，选色后点格子修改":original!=null?"正在模拟修正，请先核对实物":
+                adjusted!=null?adjusted:axes(face).substring(name(face).length()).trim());
         }
         board.invalidate();
     }
-    private void edit(){video=false;stop();pose.clear();refresh();}
+    private String scanPrompt(){
+        if(retaking>=0)return "对准要重拍的"+name(retaking);
+        int total=doneCount();
+        if(total==6)return "点缩略图可核对或重拍";
+        if(n==2)return total==0?"任选一面作为正面":"翻到原来的"+Puzzle.LABEL[face]+"面";
+        if(total==0)return "从任意一面开始，扫齐六面";
+        return total==5?"翻到最后一面":"换一个没扫过的面";
+    }
+    private void updateCaption(){
+        caption.setText((front?"前置":"后置")+(retaking>=0?" · 重拍":doneCount()==6?"":auto?" · 自动连扫":" · 手动收录")+
+            (scan.follow?"":" · 固定框"));
+    }
+    private void edit(){
+        if(retaking>=0){retaking=-1;auto=oldAuto;}
+        video=false;stop();pose.clear();chosen=face;refresh();
+    }
     private void showModel(int f,byte[] preview,int turns,float roll){
         showModel(f,preview,turns,roll,-1,0);
     }
@@ -344,8 +469,15 @@ public final class InputActivity extends Ui implements Feed.Listener {
             if(feed==null)startCamera();
         }else sendToPlayer(state);
     }
+    private void preview3D(byte[] cube,int[] route){
+        Intent player=new Intent(this,HomeActivity.class).putExtra("preview",true)
+                .putExtra("n",n).putExtra("cube",cube.clone());
+        if(route!=null)player.putExtra("route",route);
+        startActivity(player);
+    }
     private void sendToPlayer(byte[] cube){
-        setResult(RESULT_OK,new Intent().putExtra("cube",cube));finish();
+        if(fromAR){preview3D(cube,null);return;}
+        setResult(RESULT_OK,new Intent().putExtra("n",n).putExtra("cube",cube));finish();
     }
     private void beginGuide(Bundle restored){
         if(guide!=null||isFinishing()||isDestroyed())return;
@@ -359,20 +491,31 @@ public final class InputActivity extends Ui implements Feed.Listener {
     }
     void endGuide(byte[] updated,boolean play){
         if(guide==null)return;
-        int[] route=guide.remainingPath();
+        if(play){preview3D(updated,guide.remainingPath());return;}
         guide.release();stack.removeView(guide);guide=null;
-        if(play){
-            setResult(RESULT_OK,new Intent().putExtra("cube",updated).putExtra("route",route));
-            finish();return;
-        }
         editor.setVisibility(View.VISIBLE);
         if(!Arrays.equals(state,updated)){
             state=updated.clone();modified();accepted=true;latest=-1;previousFace=null;
         }
         inReview=true;pose.clear();resetScan();refresh();
     }
+    void parkSolvedCamera(){
+        if(guide==null||!video)return;
+        video=false;stop();getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+    }
+    void finishToLanding(){
+        if(!fromAR)startActivity(new Intent(this,LandingActivity.class)
+                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP));
+        finish();
+    }
+    void restartAR(){
+        if(guide!=null){guide.release();stack.removeView(guide);guide=null;}
+        stop();blank();editor.setVisibility(View.VISIBLE);useCamera();
+    }
     @Override public void onBackPressed(){
-        if(guide!=null)guide.leave();else super.onBackPressed();
+        if(guide!=null)guide.leave();
+        else if(!video&&fromAR&&checkSelfPermission(Manifest.permission.CAMERA)==PackageManager.PERMISSION_GRANTED)returnToScan();
+        else super.onBackPressed();
     }
     private void useCamera(){
         video=true;refresh();
@@ -545,7 +688,21 @@ public final class InputActivity extends Ui implements Feed.Listener {
             storeFace(f,ScanPose.canonical(3,fusion.preview,turn),false);
         }else if(auto&&good&&smart&&found&&t-savedAt>700)capture(true);
     }
-    private void text(TextView v,String s){if(!s.contentEquals(v.getText()))v.setText(s);}
+    // Presentation adapter only. Do not modify the per-frame evidence, target
+    // selection, timing, verification or automatic storage paths above.
+    private void text(TextView v,String s){
+        if(v==save){
+            if(retaking>=0)s="重拍这一面";
+            else if(s.startsWith("收录")||s.startsWith("重录"))s="收录本面";
+        }else if(v==info){
+            if(s.startsWith("已收录")||s.startsWith("已录 ")||s.startsWith("移近魔方")&&doneCount()==0||
+                    s.startsWith("露出中心")&&scan.seen==0)s=scanPrompt();
+            else if(s.startsWith("略倾露出"))s="略倾露出邻面，或点右下角核对";
+            else if(s.startsWith("整面同色"))s="整面同色，点右下角收录";
+            else if(s.contains("检查八角"))s="配色或朝向异常，请在更多里检查八角";
+        }
+        if(!s.contentEquals(v.getText()))v.setText(s);
+    }
     @Override public void error(String message){
         error=message;resetScan();refresh();
         if(guide!=null)guide.error(message);
@@ -597,36 +754,39 @@ public final class InputActivity extends Ui implements Feed.Listener {
     @Override protected void onPause(){live=false;stop();super.onPause();}
     @Override protected void onSaveInstanceState(Bundle b){
         if(guide!=null)guide.save(b);
-        super.onSaveInstanceState(b);b.putInt("face",face);b.putInt("color",chosen);b.putByteArray("state",state);
-        b.putBoolean("auto",auto);b.putBoolean("track",scan.follow);b.putByteArray("raw",unaligned);
-        b.putString("adjusted",adjusted);b.putBoolean("accepted",accepted);b.putInt("focus",focus);
-        b.putBoolean("front",front);b.putBoolean("video",video);b.putInt("size",size);b.putInt("latest",latest);
-        b.putByteArray("original",original);b.putByteArray("prev",previousFace);
+        super.onSaveInstanceState(b);saveDraft(b);b.putBundle("other",otherOrder);
+        b.putInt("retaking",retaking);b.putInt("previousTarget",previousTarget);b.putBoolean("oldAuto",oldAuto);
     }
-    /** Always show all six captured grids, including the back of the model. */
+    /** Live progress slots follow capture order. Manual editing uses face indices. */
     private final class MiniFace extends View{
-        final int f;
+        final int slot;
+        final boolean preview;
         final Paint ink=new Paint(Paint.ANTI_ALIAS_FLAG);
-        MiniFace(int f){
-            super(InputActivity.this);this.f=f;setClickable(true);setContentDescription(name(f));
+        MiniFace(int slot){this(slot,false);}
+        MiniFace(int slot,boolean preview){
+            super(InputActivity.this);this.slot=slot;this.preview=preview;
         }
         @Override protected void onDraw(Canvas c){
+            int f=preview?slot:video?sequence[slot]:Scan.ORDER[slot];
             float w=getWidth(),h=getHeight();
-            float side=Math.min(w-dp(16),h-dp(10)),u=side/n,ox=(w-side-dp(10))*.5f,oy=(h-side)*.5f;
-            boolean ok=scan.filled(state,f);
-            ink.setStyle(Paint.Style.FILL);
-            ink.setColor(ok?ACTIVE:PANEL);c.drawRoundRect(1,1,w-1,h-1,dp(9),dp(9),ink);
-            for(int i=0;i<n*n;i++){
-                int v=state[f*n*n+i];
-                float px=ox+(i%n)*u,py=oy+(i/n)*u;
-                ink.setColor(v<0?0xff3b4c64:Puzzle.INK[v]);
-                c.drawRoundRect(px+.65f,py+.65f,px+u-.65f,py+u-.65f,dp(1.5f),dp(1.5f),ink);
+            float side=Math.max(1,Math.min(w,h)-dp(preview?22:13)),u=side/n,ox=(w-side)*.5f,oy=(h-side)*.5f;
+            boolean ok=scan.filled(state,f),selected=!preview&&(video?retaking==f:face==f);
+            ink.setStyle(Paint.Style.FILL);ink.setColor(selected?ACTIVE:PANEL);
+            c.drawRoundRect(1,1,w-1,h-1,dp(11),dp(11),ink);
+            if(ok||preview){
+                for(int i=0;i<n*n;i++){
+                    int v=state[f*n*n+i];
+                    float px=ox+(i%n)*u,py=oy+(i/n)*u,gap=Math.min(u*.08f,dp(1.8f));
+                    ink.setColor(v<0?SOFT:Puzzle.INK[v]);
+                    c.drawRoundRect(px+gap,py+gap,px+u-gap,py+u-gap,u*.12f,u*.12f,ink);
+                }
+            }else if(!video){
+                ink.setColor(selected?MINT:WHITE);ink.setTextSize(dp(14));ink.setTextAlign(Paint.Align.CENTER);
+                c.drawText(Puzzle.LABEL[f],w*.5f,h*.5f-(ink.ascent()+ink.descent())*.5f,ink);
             }
-            ink.setColor(ok?MINT:MUTED);ink.setTextSize(dp(10));ink.setTextAlign(Paint.Align.CENTER);
-            c.drawText(ok?"✓":n==3?Puzzle.COLORS[f]:Puzzle.LABEL[f],ox+side+dp(6),h*.5f+dp(3.5f),ink);
-            if(active==f){
-                ink.setColor(ok?MINT:GOLD);ink.setStyle(Paint.Style.STROKE);ink.setStrokeWidth(dp(1.5f));
-                c.drawRoundRect(1,1,w-1,h-1,dp(9),dp(9),ink);
+            if(selected||!ok&&video){
+                ink.setColor(selected?MINT:0x5568809d);ink.setStyle(Paint.Style.STROKE);ink.setStrokeWidth(dp(selected?1.5f:1f));
+                float m=dp(1);c.drawRoundRect(m,m,w-m,h-m,dp(11),dp(11),ink);
             }
         }
     }
@@ -727,7 +887,7 @@ public final class InputActivity extends Ui implements Feed.Listener {
                     }
                 }else if(e.getAction()==MotionEvent.ACTION_MOVE&&drag){
                     if(scan.follow&&Math.hypot(e.getX()-startX,e.getY()-startY)>dp(5)){
-                        scan.follow=false;fill.setText("框 "+Math.round(100*SIZES[size])+"%");
+                        scan.follow=false;updateCaption();
                     }
                     float radius=SIZES[size]*Math.min(bounds.width(),bounds.height())*.5f;
                     cx=clamp(oldX+(e.getX()-startX)/bounds.width(),radius/bounds.width());

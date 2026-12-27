@@ -11,20 +11,21 @@ import java.util.*;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ExecutorService;
 
+/** Virtual workbench and step viewer share CubeView and the original solver. */
 public final class HomeActivity extends Ui {
     private static final ExecutorService POOL=Executors.newSingleThreadExecutor();
     private final Handler handler=new Handler(Looper.getMainLooper());
     private final Random rng=new Random();
     private CubeView cube;
-    private LinearLayout keypad,steps;
+    private LinearLayout toolbar,steps,player,tools,primary;
     private HorizontalScrollView strip;
-    private TextView two,three,go,prev,next,keys,speed,headline,count,rewind,note,track;
-    private final TextView[] faces=new TextView[6];
-    private byte[] state,base;
+    private TextView two,three,go,prev,next,speed,headline,count,rewind,note;
+    private TextView title,more,undo,redo,solve,hint,context;
+    private byte[] state,base,older,newer;
     private int[] path;
-    private int n=3,idx,serial,face=1,pace=1;
-    private boolean expanded,thinking,auto,failed;
-    // Manual history is only used for undo and redo. It never enters Puzzle.solve.
+    private int n=3,idx,serial,pace=1;
+    private boolean inPlayer,preview,thinking,auto,failed,startAfterSolve;
+    private Bundle alternate;
     private final int[] history=new int[100];
     private int cursor,historySize;
     private final int[] duration={1080,610,296};
@@ -34,128 +35,128 @@ public final class HomeActivity extends Ui {
 
     @Override protected void onCreate(Bundle saved){
         super.onCreate(saved);
+        preview=getIntent().getBooleanExtra("preview",false);
+        if(saved==null&&!preview)saved=getIntent().getBundleExtra("workspace");
+        n=getIntent().getIntExtra("n",3)==2?2:3;
         if(saved!=null){
-            n=saved.getInt("n",3);state=saved.getByteArray("s");base=saved.getByteArray("b");
-            idx=saved.getInt("i");path=saved.getIntArray("p");face=saved.getInt("f",1);
-            expanded=saved.getBoolean("keys");pace=saved.getInt("pace",1);
-            int[] h=saved.getIntArray("history");
-            if(h!=null){
-                historySize=h.length;cursor=saved.getInt("cursor");
-                System.arraycopy(h,0,history,0,historySize);
-            }
+            alternate=saved.getBundle("other");
+            n=saved.getInt("n",n);inPlayer=saved.getBoolean("playing");
+            state=saved.getByteArray("s");base=saved.getByteArray("b");
+            path=saved.getIntArray("p");idx=saved.getInt("i");pace=saved.getInt("pace",1);
+            loadHistory(saved);
+        }else if(preview){
+            inPlayer=true;
+            state=getIntent().getByteArrayExtra("cube");
+            if(state==null||state.length!=6*n*n||Puzzle.check(n,state)!=0){finish();return;}
+            path=verifiedPath(state,getIntent().getIntArrayExtra("route"));
+            if(path!=null)base=state.clone();
         }
         if(state==null)state=Puzzle.mixed(n,rng);
         build();
         if(saved!=null)cube.view(saved.getFloat("yaw",.61f),saved.getFloat("pitch",.47f));
         cube.set(n,state);
         if(path!=null)fillSteps();
-        else if(saved==null||saved.getBoolean("thinking"))calculate();
+        else if(inPlayer&&!Puzzle.complete(n,state))calculate();
         refresh();
+    }
+    private int[] verifiedPath(byte[] s,int[] moves){
+        if(moves==null)return null;
+        byte[] end=s.clone();
+        for(int m:moves){
+            if(m<0||m>=18)return null;
+            Puzzle.turn(n,end,m);
+        }
+        return Puzzle.complete(n,end)?moves:null;
     }
     private void build(){
         boolean wide=getResources().getConfiguration().orientation==2;
-        boolean compact=getResources().getConfiguration().screenHeightDp<(wide?390:650);
+        boolean compact=getResources().getConfiguration().screenHeightDp<(wide?410:660);
         LinearLayout root=root();
-        LinearLayout header=add(root,box(true),-1,compact?45:55,0,0);
-        header.setPadding(dp(14),0,dp(14),0);
-        ImageView logo=add(header,new ImageView(this),28,28,0,0);
-        logo.setImageResource(R.drawable.mark);
-        add(header,label("CubeCoach",19,WHITE,true),0,38,1,7);
-        two=add(header,action("二阶",14,()->change(2)),50,34,0,5);
-        three=add(header,action("三阶",14,()->change(3)),50,34,0,4);
-        TextView help=add(header,action("?",16,this::help),34,34,0,7);
-        help.setContentDescription("操作说明");
-
-        LinearLayout main=add(root,box(wide),-1,0,1,0);
-        LinearLayout play=add(main,box(false),wide?0:-1,wide?-1:0,1,0);
-        play.setPadding(dp(12),0,dp(12),0);
-        LinearLayout source=add(play,box(true),-1,compact?36:42,0,2);
-        TextView camera=add(source,action("相机录入 · AR",15,()->input(true)),0,-1,1.35f,0);
-        style(camera,ACTIVE,MINT);
-        track=item(source,"追踪测试",14,()->{
-            settle();
-            startActivity(new Intent(this,TrackActivity.class));
-        },6);
-        track.setContentDescription("三阶追踪测试，无需求解");
-        item(source,"手动填色",14,()->input(false),6);
-        cube=add(play,new CubeView(this),-1,0,1,0);
-        cube.allowTurn=true;
+        toolbar=add(root,box(true),-1,compact?46:60,0,0);
+        toolbar.setPadding(dp(12),0,dp(12),0);
+        add(toolbar,iconButton("back","返回",this::onBackPressed),44,44,0,0);
+        title=add(toolbar,label("",18,WHITE,true),0,-1,1,0);
+        title.setGravity(Gravity.CENTER);
+        more=add(toolbar,iconButton("more","魔方工具",this::menu),44,44,0,0);
+        LinearLayout body=add(root,box(wide),-1,0,1,0);
+        body.setPadding(dp(wide?10:19),dp(compact?1:6),dp(wide?14:19),dp(compact?12:25));
+        LinearLayout left=add(body,box(false),wide?0:-1,wide?-1:0,1,0);
+        LinearLayout controls=wide?add(body,box(false),0,-1,1,10):left;
+        if(wide)controls.setGravity(Gravity.CENTER);
+        tools=add(wide?controls:left,box(true),-1,44,0,0);
+        LinearLayout orders=add(tools,box(true),136,43,0,0);
+        orders.setBackground(shape(PANEL,14));orders.setPadding(dp(3),dp(3),dp(3),dp(3));
+        two=item(orders,"二阶",14,()->change(2),0);
+        three=item(orders,"三阶",14,()->change(3),3);
+        add(tools,new View(this),0,-1,1,0);
+        undo=add(tools,iconButton("undo","撤销",()->undoRedo(-1)),42,42,0,0);
+        redo=add(tools,iconButton("redo","重做",()->undoRedo(1)),42,42,0,0);
+        context=add(wide?controls:left,label("",13,MUTED,false),-1,compact?25:31,0,0);
+        context.setGravity(Gravity.CENTER);
+        cube=add(left,new CubeView(this),-1,0,1,0);
         cube.onGrip=()->{if(auto||anim!=null)settle();};
         cube.twist=this::spin;
-        cube.listener=this::selectFace;
-        TextView gesture=add(play,label("划外排拧层   ·   拖空白换视角   ·   点面选层",12,MUTED,false),-1,compact?22:27,0,0);
-        gesture.setGravity(Gravity.CENTER);
-        LinearLayout tools=add(play,box(true),-1,compact?33:37,0,2);
-        item(tools,"视角复位",12,()->cube.view(.61f,.47f),0);
-        keys=item(tools,"转面按键",12,()->{settle();expanded=!expanded;refresh();},5);
-        item(tools,"随机打乱",12,this::shuffle,5);
-        item(tools,"恢复整色",12,()->replace(Puzzle.clean(n),false),5);
-        if(wide)play.setPadding(dp(10),0,dp(5),dp(8));
-
-        LinearLayout lower=add(main,box(false),wide?0:-1,wide?-1:-2,wide?1.1f:0,0);
-        lower.setPadding(dp(wide?5:12),0,dp(12),dp(compact?7:12));
-        if(wide)lower.setGravity(Gravity.CENTER);
-        keypad=add(lower,box(false),-1,compact?68:83,0,6);
-        LinearLayout parts=add(keypad,box(true),-1,0,1,0);
-        for(int k=0;k<6;k++){
-            final int f=k;
-            faces[k]=item(parts,Puzzle.LABEL[f]+" "+Puzzle.LETTERS.charAt(f),13,()->selectFace(f),f==0?0:4);
-        }
-        LinearLayout moves=add(keypad,box(true),-1,0,1,5);
-        item(moves,"逆时针 90°",13,()->spin(face*3+2),0);
-        item(moves,"转 180°",13,()->spin(face*3+1),5);
-        item(moves,"顺时针 90°",13,()->spin(face*3),5);
-
-        LinearLayout player=add(lower,box(false),-1,compact?134:161,0,compact?6:9);
-        int inset=compact?8:12;
+        hint=add(controls,label("",13,MUTED,false),-1,compact?31:39,0,wide?14:0);
+        hint.setGravity(Gravity.CENTER);
+        primary=add(controls,box(true),-1,compact?48:57,0,compact?8:13);
+        TextView shuffle=add(primary,action("打乱",16,this::shuffle),0,-1,1,0);
+        shuffle.setBackground(shape(SOFT,17));
+        decorate(shuffle,"shuffle",WHITE);
+        solve=add(primary,action("自动还原",16,this::solveAndPlay),0,-1,1.57f,10);
+        accent(solve);decorate(solve,"play",DARK);
+        player=add(controls,box(false),-1,compact?157:185,0,wide?8:2);
+        int inset=compact?10:14;
         player.setPadding(dp(inset),dp(inset-3),dp(inset),dp(inset));
-        player.setBackground(shape(PANEL,18));
-        LinearLayout line=add(player,box(true),-1,compact?31:36,0,0);
-        headline=add(line,label("",17,WHITE,true),0,-1,1,0);
-        count=add(line,label("",12,MINT,true),59,-1,0,3);count.setGravity(Gravity.CENTER);
-        speed=add(line,action(speedName[pace],12,()->{pace=(pace+1)%3;speed.setText(speedName[pace]);}),45,-1,0,4);
+        player.setBackground(shape(PANEL,20));
+        LinearLayout line=add(player,box(true),-1,compact?33:38,0,0);
+        headline=add(line,label("",16,WHITE,true),0,-1,1,0);
+        count=add(line,label("",13,MINT,true),66,-1,0,3);count.setGravity(Gravity.CENTER);
+        speed=add(line,action(speedName[pace],13,()->{pace=(pace+1)%3;speed.setText(speedName[pace]);}),51,-1,0,5);
         speed.setContentDescription("切换播放速度");
-        LinearLayout timeline=add(player,box(true),-1,0,1,compact?5:8);
+        LinearLayout timeline=add(player,box(true),-1,0,1,compact?7:11);
         rewind=add(timeline,action("起点",12,()->seek(0)),42,-1,0,0);
         strip=add(timeline,new HorizontalScrollView(this),0,-1,1,5);
         strip.setHorizontalScrollBarEnabled(false);
         steps=box(true);strip.addView(steps,new FrameLayout.LayoutParams(-2,-1));
         note=add(timeline,label("",13,MUTED,false),0,-1,1,0);
-        LinearLayout actions=add(player,box(true),-1,compact?39:46,0,compact?7:9);
-        prev=item(actions,"上一步",14,()->arrow(-1),0);
-        go=add(actions,action("自动还原",16,this::startStop),0,-1,1.7f,6);
-        next=item(actions,"下一步",14,()->arrow(1),6);
-        selected(go,true);
+        LinearLayout actions=add(player,box(true),-1,compact?44:52,0,compact?7:12);
+        prev=add(actions,iconButton("prev","上一步",()->arrow(-1)),0,-1,1,0);
+        go=add(actions,action("播放",16,this::startStop),0,-1,1.5f,9);
+        next=add(actions,iconButton("next","下一步",()->arrow(1)),0,-1,1,9);
+        prev.setBackground(shape(SOFT,15));next.setBackground(shape(SOFT,15));accent(go);
     }
-    private void help(){
-        settle();
-        new AlertDialog.Builder(this).setTitle("操作说明")
-            .setMessage("点「相机录入 · AR」后用后置镜头扫齐六面，跟着箭头一步一步转。转好后稍停，看到剩余步数减少再继续。可随时切换到 3D 步骤。也可以手动填色。没有实物也可以直接在立体魔方上操作。\n\n沿最外排划动拧层，拖动空白处换视角。点一个面或「转面按键」可以用按钮拧六个面。视角复位只调整观察方向，恢复整色会重置整个局面。\n\n拧动后可撤销、重做或计算还原。播放时按住魔方会停在当前步结束的位置。手动拧动会清除旧解法。点步骤符号可跳到那一步之前，点「起点」返回本条解法的初始局面。\n\nU、R、F、D、L、B 依次是初始视角的上、右、前、下、左、后。正对该面看，单个字母表示顺时针 90°，带 ′ 表示逆时针，带 2 表示 180°。")
-            .setPositiveButton("知道了",null).show();
+    private void decorate(TextView v,String glyph,int tint){
+        v.setPadding(dp(14),0,dp(14),0);
+        v.setCompoundDrawablePadding(dp(4));
+        v.setCompoundDrawablesWithIntrinsicBounds(new Glyph(glyph,tint,dp(18)),null,null,null);
     }
-    private void input(boolean camera){
+    private void menu(){
+        if(inPlayer){cube.view(.61f,.47f);return;}
         settle();
-        startActivityForResult(new Intent(this,InputActivity.class)
-                .putExtra("n",n).putExtra("cube",state).putExtra("camera",camera),11);
+        showMenu("魔方工具",new String[]{"手动填色","视角复位","恢复六面整色"},new Runnable[]{
+            ()->startActivityForResult(new Intent(this,InputActivity.class).putExtra("n",n)
+                .putExtra("cube",state).putExtra("camera",false).putExtra("fromAR",false),11),
+            ()->cube.view(.61f,.47f),
+            ()->new AlertDialog.Builder(this).setTitle("恢复六面整色？")
+                .setMessage("当前魔方会回到初始配色。可用撤销恢复。").setNegativeButton("取消",null)
+                .setPositiveButton("恢复整色",(dialog,id)->replace(Puzzle.clean(n))).show()
+        });
     }
     @Override protected void onActivityResult(int req,int result,Intent data){
         super.onActivityResult(req,result,data);
-        if(req==11&&result==RESULT_OK&&data!=null){
-            byte[] s=data.getByteArrayExtra("cube");if(s==null||Puzzle.check(n,s)!=0)return;
-            int[] route=data.getIntArrayExtra("route");
-            // A deliberate change to 3D playback must keep the chosen route.
-            if(route!=null){
-                byte[] end=s.clone();
-                for(int m:route)Puzzle.turn(n,end,m);
-                if(Puzzle.complete(n,end)){
-                    replace(s,false);base=s.clone();path=route;idx=0;
-                    fillSteps();refresh();return;
-                }
-            }
-            replace(s,true);
-        }
+        if(req!=11||result!=RESULT_OK||data==null)return;
+        byte[] s=data.getByteArrayExtra("cube");
+        int order=data.getIntExtra("n",n);
+        if((order!=2&&order!=3)||s==null||s.length!=6*order*order||Puzzle.check(order,s)!=0)return;
+        if(order!=n)change(order);
+        replace(s);
+        int[] route=verifiedPath(s,data.getIntArrayExtra("route"));
+        if(Puzzle.complete(n,s)){say("已是整色");return;}
+        inPlayer=true;
+        if(route!=null){
+            base=s.clone();path=route;idx=0;fillSteps();refresh();
+        }else calculate();
     }
-    // All state replacements are performed between completed turns.
     private void forget(){
         auto=false;handler.removeCallbacks(pulse);
         serial++;idx=0;path=null;base=null;thinking=failed=false;steps.removeAllViews();
@@ -166,15 +167,36 @@ public final class HomeActivity extends Ui {
         refresh();
     }
     private void change(int order){
-        if(order==n)return;
-        settle();n=order;
-        replace(Puzzle.mixed(n,rng),true);
+        if(order==n||inPlayer)return;
+        settle();Bundle old=workspace();forget();
+        Bundle target=alternate;alternate=old;n=order;
+        if(target!=null&&target.getInt("n")==order){
+            state=target.getByteArray("s");loadHistory(target);
+            cube.view(target.getFloat("yaw",.61f),target.getFloat("pitch",.47f));
+        }else{
+            cursor=historySize=0;older=newer=null;state=Puzzle.mixed(n,rng);
+            cube.view(.61f,.47f);
+        }
+        cube.set(n,state);refresh();
     }
-    private void shuffle(){replace(Puzzle.mixed(n,rng),true);}
-    private void replace(byte[] nextState,boolean compute){
-        settle();forget();state=nextState;cursor=historySize=0;expanded=false;
-        cube.set(n,state);cube.view(.61f,.47f);
-        if(compute)calculate();else refresh();
+    private void shuffle(){replace(Puzzle.mixed(n,rng));}
+    private void replace(byte[] nextState){
+        settle();forget();older=state.clone();newer=null;cursor=historySize=0;
+        state=nextState;cube.set(n,state);cube.view(.61f,.47f);refresh();
+    }
+    private void undoRedo(int direction){
+        settle();
+        if((direction<0&&cursor>0)||(direction>0&&newer==null&&cursor<historySize)){arrow(direction);return;}
+        if(direction<0&&older!=null){newer=state;state=older;older=null;}
+        else if(direction>0&&newer!=null){older=state;state=newer;newer=null;}
+        else return;
+        forget();cube.set(n,state);refresh();
+    }
+    private void solveAndPlay(){
+        if(inPlayer)return;
+        settle();if(Puzzle.complete(n,state))return;
+        inPlayer=true;startAfterSolve=true;
+        calculate();
     }
     private void calculate(){
         forget();thinking=true;refresh();
@@ -186,9 +208,12 @@ public final class HomeActivity extends Ui {
                 if(job!=serial||isDestroyed())return;
                 thinking=false;
                 if(answer==null||(answer.length>0&&answer[0]<0)){
-                    failed=true;say(Puzzle.error(answer==null?9:-answer[0]));refresh();return;
+                    startAfterSolve=false;failed=true;say(Puzzle.error(answer==null?9:-answer[0]));refresh();return;
                 }
-                base=sample;path=answer;idx=0;cursor=historySize=0;fillSteps();refresh();
+                base=sample;path=answer;idx=0;fillSteps();refresh();
+                if(startAfterSolve&&path.length>0&&inPlayer&&!isFinishing()){
+                    startAfterSolve=false;startStop();
+                }
             });
         });
     }
@@ -201,19 +226,30 @@ public final class HomeActivity extends Ui {
         }
     }
     private void refresh(){
+        if(cube==null)return;
+        title.setText(inPlayer?"3D 还原":"虚拟魔方");
+        more.setContentDescription(inPlayer?"视角复位":"魔方工具");
+        more.setForeground(new Glyph(inPlayer?"reset":"more",WHITE,dp(22)));
+        tools.setVisibility(inPlayer?View.GONE:View.VISIBLE);
+        context.setVisibility(inPlayer?View.VISIBLE:View.GONE);
+        context.setText((n==2?"二阶":"三阶")+(preview?" · 预览不改变实物进度":" · 拖动魔方可换视角"));
+        hint.setVisibility(inPlayer?View.GONE:View.VISIBLE);
+        primary.setVisibility(inPlayer?View.GONE:View.VISIBLE);
+        player.setVisibility(inPlayer?View.VISIBLE:View.GONE);
         selected(two,n==2);selected(three,n==3);
-        track.setVisibility(n==3?View.VISIBLE:View.GONE);
-        keypad.setVisibility(expanded?View.VISIBLE:View.GONE);
-        keys.setText(expanded?"收起按键":"转面按键");
-        style(keys,expanded?ACTIVE:SOFT,expanded?MINT:WHITE);
-        if(expanded)for(int i=0;i<6;i++)style(faces[i],i==face?Puzzle.INK[i]:SOFT,i==face?BG:WHITE);
+        cube.allowTurn=!inPlayer;
+        cube.setContentDescription(inPlayer?"三维还原演示，拖动切换视角":"沿外排滑动拧层，拖动空白处切换视角");
         int len=path==null?0:path.length;
         boolean route=len>0;
         boolean done=route?idx==len:anim==null&&Puzzle.complete(n,state);
         int m=idx<len?path[idx]:-1;
-        cube.highlight(expanded?face:m>=0?m/3:-1);
-        headline.setText(thinking?"正在计算六面…":failed?"暂时无法求解":done?"六面已还原":
-                m>=0?Puzzle.LABEL[m/3]+"面  "+Puzzle.action(m):"手动转动");
+        cube.highlight(inPlayer&&m>=0?m/3:-1);
+        boolean canUndo=cursor>0||older!=null,canRedo=cursor<historySize||newer!=null;
+        undo.setVisibility(canUndo||canRedo?View.VISIBLE:View.GONE);redo.setVisibility(undo.getVisibility());
+        enabled(undo,canUndo);enabled(redo,canRedo);enabled(solve,!done&&!thinking);
+        hint.setText((done?"已还原  ·  ":"")+"划外排拧层  ·  拖空白换视角");
+        headline.setText(thinking?"正在计算解法…":failed?"暂时无法求解":done?"六面已还原":
+                m>=0?Puzzle.LABEL[m/3]+"面  "+Puzzle.action(m):"等待计算");
         headline.setTextColor(done?MINT:WHITE);
         count.setVisibility(route?View.VISIBLE:View.GONE);
         count.setText(idx+" / "+len+" 步");
@@ -221,17 +257,11 @@ public final class HomeActivity extends Ui {
         rewind.setVisibility(route?View.VISIBLE:View.GONE);
         strip.setVisibility(route?View.VISIBLE:View.GONE);
         note.setVisibility(route?View.GONE:View.VISIBLE);
-        if(!route){
-            note.setText(thinking?"首次生成搜索表，请稍等":failed?"请核对已录入的颜色":
-                    done?"可以自己拧几步，或点「随机打乱」":
-                    cursor==0?"继续拧层，或计算当前局面的解法":
-                    "最近转动    "+historyText());
-        }
-        go.setText(thinking?"计算中":failed?"重新计算":auto?"暂停":done?(route?"重新播放":"已还原"):
-                !route?"计算还原":idx==0?"自动还原":"继续还原");
-        prev.setText(route?"上一步":"撤销");next.setText(route?"下一步":"重做");
+        if(!route)note.setText(thinking?"首次计算可能需要几秒":failed?"请返回核对颜色，或重新计算":
+                    done?"魔方已经还原":"点击播放开始计算");
+        go.setText(thinking?"计算中":failed?"重新计算":auto?"暂停":done?(route?"重播":"已还原"):"播放");
         enabled(go,!thinking&&(route||!done));
-        enabled(prev,route?idx>0:cursor>0);enabled(rewind,idx>0);enabled(next,route?idx<len:cursor<historySize);
+        enabled(prev,idx>0);enabled(rewind,idx>0);enabled(next,idx<len);
         for(int i=0;i<len;i++){
             TextView t=(TextView)steps.getChildAt(i);
             style(t,i==idx?MINT:i<idx?ACTIVE:SOFT,i==idx?DARK:i<idx?MINT:WHITE);
@@ -240,14 +270,9 @@ public final class HomeActivity extends Ui {
         getWindow().setFlags(auto?WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON:0,
                 WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     }
-    private String historyText(){
-        StringBuilder b=new StringBuilder();
-        for(int i=Math.max(0,cursor-7);i<cursor;i++)b.append(Puzzle.code(history[i])).append("  ");
-        return b.toString();
-    }
     private void seek(int to){
         if(path==null||to<0||to>path.length)return;
-        settle();expanded=false;state=base.clone();
+        settle();state=base.clone();
         for(int j=0;j<to;j++)Puzzle.turn(n,state,path[j]);
         idx=to;cube.set(n,state);refresh();
     }
@@ -255,9 +280,8 @@ public final class HomeActivity extends Ui {
         boolean playing=auto;
         settle();
         if(playing||thinking)return;
-        expanded=false;
         if(path==null||path.length==0){
-            if(!Puzzle.complete(n,state))calculate();else refresh();
+            if(!Puzzle.complete(n,state)){startAfterSolve=true;calculate();}else refresh();
             return;
         }
         if(idx==path.length)seek(0);
@@ -265,11 +289,11 @@ public final class HomeActivity extends Ui {
     }
     private void arrow(int direction){
         settle();
-        if(path!=null&&path.length>0){expanded=false;advance(direction);return;}
+        if(path!=null&&path.length>0){advance(direction);return;}
         if(cursor+direction<0||cursor+direction>historySize)return;
         forget();
         int move=direction>0?history[cursor++]:Puzzle.inverse(history[--cursor]);
-        face=move/3;animate(move,0);
+        animate(move,0);
     }
     private void advance(int direction){
         if(anim!=null||path==null)return;
@@ -277,11 +301,8 @@ public final class HomeActivity extends Ui {
         int m=direction>0?path[idx]:Puzzle.inverse(path[idx-1]);
         animate(m,direction);
     }
-    private void selectFace(int f){
-        settle();expanded=true;face=f;refresh();
-    }
     private void spin(int move){
-        settle();forget();face=move/3;
+        settle();forget();if(newer!=null){newer=null;cursor=historySize=0;}
         if(cursor==history.length){
             System.arraycopy(history,1,history,0,history.length-1);
             cursor--;
@@ -303,14 +324,44 @@ public final class HomeActivity extends Ui {
         });
         refresh();anim.start();
     }
-    @Override protected void onPause(){settle();super.onPause();}
+    @Override public void onBackPressed(){
+        settle();startAfterSolve=false;
+        if(preview){finish();return;}
+        if(inPlayer){
+            if(idx>0&&base!=null){
+                older=base.clone();newer=null;cursor=historySize=0;
+            }
+            forget();inPlayer=false;refresh();return;
+        }
+        Bundle b=workspace();b.putBundle("other",alternate);
+        setResult(RESULT_OK,new Intent().putExtra("workspace",b));finish();
+    }
+    @Override protected void onPause(){
+        startAfterSolve=false;
+        if(cube!=null)settle();
+        super.onPause();
+    }
     @Override protected void onDestroy(){serial++;handler.removeCallbacksAndMessages(null);super.onDestroy();}
-    @Override protected void onSaveInstanceState(Bundle b){
-        settle();
-        super.onSaveInstanceState(b);
-        b.putInt("n",n);b.putByteArray("s",state);b.putByteArray("b",base);
-        b.putInt("i",idx);b.putIntArray("p",path);b.putInt("f",face);b.putBoolean("keys",expanded);
+    private void loadHistory(Bundle saved){
+        int[] h=saved.getIntArray("history");
+        cursor=historySize=0;
+        if(h!=null){
+            historySize=h.length;cursor=saved.getInt("cursor");
+            System.arraycopy(h,0,history,0,historySize);
+        }
+        older=saved.getByteArray("older");newer=saved.getByteArray("newer");
+    }
+    private Bundle workspace(){
+        Bundle b=new Bundle();
+        b.putInt("n",n);b.putByteArray("s",state.clone());b.putByteArray("b",base);
+        b.putInt("i",idx);b.putIntArray("p",path);b.putBoolean("playing",inPlayer);
         b.putInt("pace",pace);b.putFloat("yaw",cube.yaw());b.putFloat("pitch",cube.pitch());
-        b.putBoolean("thinking",thinking);b.putIntArray("history",Arrays.copyOf(history,historySize));b.putInt("cursor",cursor);
+        b.putByteArray("older",older);b.putByteArray("newer",newer);
+        b.putIntArray("history",Arrays.copyOf(history,historySize));b.putInt("cursor",cursor);
+        return b;
+    }
+    @Override protected void onSaveInstanceState(Bundle b){
+        if(cube!=null){settle();b.putAll(workspace());b.putBundle("other",alternate);}
+        super.onSaveInstanceState(b);
     }
 }

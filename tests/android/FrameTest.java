@@ -83,7 +83,7 @@ public final class FrameTest extends Instrumentation {
         boolean fieldCase=params.containsKey("field");
         for(int i=0;i<54;i++)cube[i]=(byte)(fieldCase?"WRGYOB".indexOf(FIELD.charAt(i)):
             "URFDLB".indexOf((longer?LONG:SIX).charAt(i)));
-        Intent intent=new Intent(Intent.ACTION_MAIN).setClassName(PKG+".auto",PKG+".InputActivity")
+        Intent intent=new Intent(Intent.ACTION_MAIN).setClassName(PKG+".ui",PKG+".InputActivity")
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TASK)
             .putExtra("camera",false).putExtra("n",3).putExtra("cube",cube.clone());
         a=startActivitySync(intent);waitForIdleSync();

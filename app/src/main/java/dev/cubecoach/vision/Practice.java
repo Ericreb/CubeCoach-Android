@@ -1,7 +1,9 @@
 package dev.cubecoach.vision;
 
+import android.animation.ValueAnimator;
 import android.app.AlertDialog;
 import android.graphics.*;
+import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -21,7 +23,7 @@ import static dev.cubecoach.vision.Puzzle.*;
  * job. Matching and UI run on the camera's delivery thread (the main looper);
  * search and first-move comparisons use a separate, cancellable serial queue. */
 final class Practice extends FrameLayout {
-    private static final int GOLD=0xffffc773,GLASS=0xe2111f32;
+    private static final int GOLD=0xffffc773;
     private final InputActivity host;
     private final LiveCube model;
     private final Lens lens;
@@ -51,7 +53,8 @@ final class Practice extends FrameLayout {
     private int[][] routes;
     private int extra;
     private final Guidance guidance=new Guidance();
-    private final LinearLayout card;
+    private final LinearLayout panel,hud,card;
+    private boolean completionVisible;
     private boolean dialog,closed,failed,comparing;
     private String cameraError;
     private Future<?> job;
@@ -65,38 +68,49 @@ final class Practice extends FrameLayout {
         int height=getResources().getConfiguration().screenHeightDp;
         boolean small=height<660;
         lens=new Lens();addView(lens,new LayoutParams(-1,-1));
-        LinearLayout panel=host.box(false);
+        panel=host.box(false);
         LayoutParams bounds=new LayoutParams(wide?host.dp(220):-1,-1,wide?Gravity.START:Gravity.TOP);
         addView(panel,bounds);
-        panel.setPadding(d(12),d(7),d(12),d(11));
-        LinearLayout line=host.add(panel,host.box(true),-1,34,0,0);
-        host.add(line,host.action("‹  录入",13,this::leave),58,-1,0,0);
-        if(wide)host.add(line,new View(host),0,-1,1,0);
-        else center(line,"实景跟练",16,WHITE,true,-1).setShadowLayer(d(6),0,0,0xff000000);
-        playback=host.add(line,host.action("3D 步骤",13,()->host.endGuide(state,true)),64,-1,0,4);
-        TextView help=host.add(line,host.action("?",17,this::help),36,-1,0,5);
-        help.setContentDescription("跟练说明");
-        LinearLayout bar=host.add(panel,host.box(true),-1,wide?86:small?90:Math.min(125,height/7),0,7);
+        int inset=wide?9:small?15:19;
+        panel.setPadding(d(inset),d(small?7:13),d(inset),d(small?12:22));
+        FrameLayout line=host.add(panel,new FrameLayout(host),-1,46,0,0);
+        TextView back=host.iconButton("back","返回扫描",this::leave);
+        back.setBackground(host.shape(0x80101b2c,22));
+        line.addView(back,new LayoutParams(d(44),d(44),Gravity.START|Gravity.CENTER_VERTICAL));
+        TextView title=host.label("AR 还原",wide?16:18,WHITE,true);
+        title.setGravity(Gravity.CENTER);
+        title.setShadowLayer(d(5),0,0,0xe6000000);
+        title.setContentDescription("AR 还原，查看操作说明");
+        title.setOnClickListener(v->help());
+        line.addView(title,new LayoutParams(d(wide?62:86),-1,Gravity.CENTER));
+        playback=host.action("3D 还原",14,()->host.endGuide(state,true));
+        GradientDrawable glass=host.shape(0x97101b2c,14);
+        glass.setStroke(d(1),0x28daebff);
+        playback.setBackground(glass);
+        line.addView(playback,new LayoutParams(d(wide?66:82),d(42),Gravity.END|Gravity.CENTER_VERTICAL));
+        LinearLayout bar=hud=host.add(panel,host.box(true),-1,wide?80:small?84:Math.min(115,height/7),0,7);
         bar.setPadding(d(5),0,d(5),0);
         LinearLayout left=host.add(bar,host.box(false),0,-2,1,0);
         center(left,"剩余",12,MUTED,false,19);
         remaining=center(left,"···",25,WHITE,true,33);
         method=center(left,"计算中",12,MINT,false,20);
-        model=host.add(bar,new LiveCube(host),0,-1,wide?1.12f:1.58f,0);
-        LinearLayout right=host.add(bar,host.box(false),0,-2,1.08f,0);
+        model=host.add(bar,new LiveCube(host),0,-1,wide?1.12f:1.23f,0);
+        LinearLayout right=host.add(bar,host.box(false),0,-2,1,0);
         center(right,"动作",12,MUTED,false,19);
         notation=center(right,"—",25,MINT,true,33);
         verb=center(right,"对准一面",13,WHITE,true,20);
         metrics=host.add(panel,new MetricsBar(host,model),-1,23,0,3);
+        metrics.setVisibility(GONE);
         host.add(panel,new View(host),-1,0,1,0);
 
         card=host.add(panel,host.box(false),-1,-2,0,3);
-        card.setBackground(host.shape(GLASS,19));
-        card.setPadding(d(8),d(8),d(8),d(8));
-        status=center(card,"正在计算还原路线",16,WHITE,true,25);
+        card.setBackground(host.shape(0xee101e32,19));
+        card.setPadding(d(10),d(small?9:13),d(10),d(small?9:13));
+        status=center(card,"正在计算还原路线",17,WHITE,true,25);
         hint=center(card,"保持一个面朝向后置镜头",13,MUTED,false,23);
         // The camera overlay contains no tap-to-advance or route controls.
         comparison=center(card,"",13,MINT,false,22);
+        comparison.setVisibility(GONE);
         if(saved!=null){
             path=saved.getIntArray("guidePath");idx=saved.getInt("guideIndex");
             initial=saved.getInt("guideGrip",initial);
@@ -195,7 +209,38 @@ final class Practice extends FrameLayout {
         performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);prepare(null,sight.pose);
     }
     int[] remainingPath(){return path==null?null:Arrays.copyOfRange(path,idx,path.length);}
-    void leave(){host.endGuide(state,false);}
+    void leave(){if(completionVisible)host.finishToLanding();else host.endGuide(state,false);}
+    private void showCompletion(){
+        if(completionVisible||closed)return;
+        completionVisible=true;
+        lens.setVisibility(GONE);
+        panel.setVisibility(GONE);
+        boolean wide=getResources().getConfiguration().orientation==2;
+        boolean small=getResources().getConfiguration().screenHeightDp<660;
+        LinearLayout page=host.box(false);
+        page.setBackgroundColor(BG);
+        page.setPadding(d(20),d(small?5:13),d(20),d(small?13:26));
+        FrameLayout top=host.add(page,new FrameLayout(host),-1,46,0,0);
+        top.addView(host.iconButton("back","返回首页",host::finishToLanding),
+                new LayoutParams(d(44),d(44),Gravity.START|Gravity.CENTER_VERTICAL));
+        TextView title=host.label("还原完成",18,WHITE,true);
+        title.setGravity(Gravity.CENTER);
+        top.addView(title,new LayoutParams(d(110),-1,Gravity.CENTER));
+        LinearLayout body=host.add(page,host.box(wide),-1,0,1,0);
+        CubeView solved=host.add(body,new CubeView(host),wide?0:-1,wide?-1:0,1,0);
+        solved.set(n,state.clone());
+        solved.setContentDescription("已还原的魔方");
+        LinearLayout footer=host.add(body,host.box(false),wide?0:-1,wide?-1:-2,wide?1:0,0);
+        footer.setGravity(Gravity.CENTER);
+        center(footer,"六面已还原",28,WHITE,true,42);
+        center(footer,(n==3?"三阶":"二阶")+"魔方 · "+(idx>0?idx+" 步完成":"已是整色"),15,MUTED,false,28);
+        TextView again=host.add(footer,host.action("再还原一次",16,host::restartAR),-1,small?47:56,0,small?14:25);
+        host.selected(again,true);
+        host.add(footer,host.action("回到首页",16,host::finishToLanding),-1,small?47:56,0,11);
+        addView(page,new LayoutParams(-1,-1));
+        // Stop the preview after the final frame has returned to its owner.
+        post(()->{if(!closed&&isAttachedToWindow())host.parkSolvedCamera();});
+    }
     private void clearReading(){
         layerPreview=false;
         hints.reset();streamPaused=needsFrame=false;
@@ -420,8 +465,11 @@ final class Practice extends FrameLayout {
         boolean change=assist==PracticeHints.NEIGHBOR||assist==PracticeHints.CHECK;
         boolean whole=!needsFrame&&(swap||change||target>=0);
         set(remaining,path==null?"···":left()+" 步");
-        set(playback,done?"回首页":"3D 步骤");
-        set(method,measure());
+        boolean canPreview=failed||left()>0;
+        if(playback.isEnabled()!=canPreview)host.enabled(playback,canPreview);
+        set(method,n==2?"二阶":"三阶");
+        method.setTextColor(whole?PivotArrow.SKY:MINT);
+        verb.setTextColor(streamPaused||wrong?GOLD:whole?PivotArrow.SKY:MINT);
         set(notation,done?"✓":streamPaused?"—":whole?"整颗":label>=0?code(label):"—");
         set(verb,done?"已还原":streamPaused?"画面暂停":needsFrame?"对准一面":swap?guidance.reason():whole?"换面":label>=0?motion(label):
                 wait||confirmView?"核对中":"对准一面");
@@ -499,20 +547,20 @@ final class Practice extends FrameLayout {
             }
         }
         set(comparison,info);
-        comparison.setVisibility(info.isEmpty()?GONE:VISIBLE);
+        if(done)showCompletion();
         lens.invalidate();
     }
     private void help(){
         if(dialog||closed)return;
         dialog=true;stopWatch();
-        new AlertDialog.Builder(host).setTitle("用后置镜头跟练")
+        new AlertDialog.Builder(host).setTitle("AR 还原")
             .setMessage("看手机画面，跟着箭头转。相机自动核对，剩余步数减少后再拧下一步。\n\n"+
                 "绿色箭头 · 只拧标出的层\nU 上、R 右、F 前、D 下、L 左。′ 表示正对这层逆时针转，2 表示半圈。90° 和 180° 各算一步。\n\n"+
                 "蓝色箭头 · 整颗换面\n握住全部层一起翻，不计步。箭头给出推荐方向。你也可以自由换面，看清新握法后指引会跟着调整。\n\n"+
                 "没有箭头时\n先看底部提示。若提示整颗换面，把旁边任意一面转到镜头前，保持各层不动。\n\n"+
                 "核对中 · 别重复拧\n正面转完后，如果还在核对，可以直接让任一邻面朝镜头。看到新箭头就从当前握法继续，无需翻回来。\n\n"+
                 "只拧错一步时，按纠正箭头调整。连续误拧多步，或二阶换面后仍分不清转向，请返回重新录入。\n\n"+
-                "起手步数仅供比较。三阶长路线会尽量减少换面，最多比找到的最短路线多两步。点监测条可查看帧率。")
+                "3D 还原\n点右上角查看剩余步骤演示，返回后继续当前进度。")
             .setPositiveButton("关闭",null)
             .setOnDismissListener(d->{
                 dialog=false;
@@ -531,6 +579,27 @@ final class Practice extends FrameLayout {
     private final class Lens extends View {
         private final GuideArrow arrow=new GuideArrow();
         private final PivotArrow pivot=new PivotArrow();
+        private boolean ticking;
+        private final Runnable shimmer=()->{
+            ticking=false;
+            if(!closed&&imageVisible()&&isShown()&&!dialog)invalidate();
+        };
+        private boolean imageVisible(){return image!=null&&!streamPaused&&!needsFrame;}
+        private long lightTime(){
+            if(!ValueAnimator.areAnimatorsEnabled()||!hasWindowFocus()||!isShown())return 0;
+            // Only rendered arrows request a follow-up draw. No polling outside
+            // the live guide, no changes to the camera or verification clocks.
+            if(!ticking){
+                ticking=true;
+                postOnAnimationDelayed(shimmer,20);
+            }
+            return SystemClock.uptimeMillis();
+        }
+        private float lightPhase(){return ArrowLight.phase(lightTime());}
+        @Override protected void onDetachedFromWindow(){
+            removeCallbacks(shimmer);ticking=false;
+            super.onDetachedFromWindow();
+        }
         private float lastX,lastY,lastSpan,lastRoll;
         private final float[] memory=new float[8];
         private boolean retained,project;
@@ -561,11 +630,11 @@ final class Practice extends FrameLayout {
             c.translate(x,y);c.scale(scale,scale);
             if(project){
                 if(plane.setPolyToPoly(square,0,memory,0,4)){
-                    c.concat(plane);arrow.draw(c,500,500,1000,0,n,cue,.5f);
+                    c.concat(plane);arrow.draw(c,500,500,1000,0,n,cue,0);
                 }
-            }else arrow.draw(c,lastX,lastY,lastSpan,lastRoll,n,cue,.5f);
+            }else arrow.draw(c,lastX,lastY,lastSpan,lastRoll,n,cue,0);
             c.restoreToCount(save);
-            postInvalidateOnAnimation();
+            lightTime();
         }
         private final Paint pen=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);
         private final RectF bounds=new RectF();
@@ -599,8 +668,7 @@ final class Practice extends FrameLayout {
             outline(c,mainQuad,shown<0?PivotArrow.SKY:0xd6efffff,scale);
             if(shown>=0&&plane.setPolyToPoly(square,0,mainQuad,0,4)){
                 c.concat(plane);
-                arrow.draw(c,500,500,1000,0,n,shown,(SystemClock.uptimeMillis()%1200)/1200f);
-                postInvalidateOnAnimation();
+                arrow.draw(c,500,500,1000,0,n,shown,lightPhase());
             }
             c.restoreToCount(save);
         }
@@ -633,14 +701,13 @@ final class Practice extends FrameLayout {
             if(left()<0||dialog||streamPaused||needsFrame)return;
             if(guidance.phase==Guidance.SWITCH){
                 int save=c.save();
-                c.clipRect(gap+d(4),wide?d(6):metrics.getBottom()+d(6),
+                c.clipRect(gap+d(4),wide?d(6):hud.getBottom()+d(6),
                         w-d(4),wide?h-d(6):card.getTop()-d(6));
                 float span=scan.located?scan.side:0;
                 pivot.draw(c,getResources().getDisplayMetrics().density,
                         x+(scan.x+span*.5f)*scale,y+(scan.y+span*.5f)*scale,
-                        span*scale,guidance.edge,SystemClock.uptimeMillis());
+                        span*scale,guidance.edge,lightTime());
                 c.restoreToCount(save);
-                postInvalidateOnAnimation();
                 return;
             }
             if(fading){held(c,x,y,scale);return;}
@@ -654,8 +721,7 @@ final class Practice extends FrameLayout {
             if(n==3&&shown<0&&mainQuad==null&&visual.source==VisualPose.MODEL&&
                   (follow==null||follow.edge<0)&&(!scan.located||scan.cells[4]!=visual.grip/4))return;
             if(shown>=0){
-                arrow.draw(c,cx,cy,side,scan.roll,n,shown,(SystemClock.uptimeMillis()%1200)/1200f);
-                postInvalidateOnAnimation();
+                arrow.draw(c,cx,cy,side,scan.roll,n,shown,lightPhase());
             }else{
                 int restore=c.save();
                 c.translate(cx,cy);c.rotate((float)Math.toDegrees(scan.roll));
