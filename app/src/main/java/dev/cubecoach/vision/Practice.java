@@ -368,14 +368,18 @@ final class Practice extends FrameLayout {
         else if(done){primary=path.length==0?"六面已经还原":"六面还原完成";secondary=path.length==0?"无需拧层":"本段完成 "+idx+" 步 · 整颗换面不计步";}
         else if(swap){
             primary=PivotArrow.LABEL[guidance.edge]+"  90°";
-            secondary=target>=0?"让"+COLORS[target]+"色中心朝向镜头 · 不拧层":
-                    "让相邻面朝向镜头 · 不拧层";
+            String face=target>=0?COLORS[target]+"色中心":"相邻面";
+            secondary=guidance.reason()+" · "+face+"朝镜头，别拧层";
         }else if(fading){
             primary=motion(label)+(label%3==1?"  180°":"  90°");
             secondary="暂时遮挡 · 已拧过就停一下";
+        }else if(wait&&guidance.indistinguishable){
+            primary="仅看单面无法分清转法";
+            secondary="若已按箭头拧好，点「手动确认」";
         }else if(wait){
             primary=confirmView?"正在核对动作":"正在确定朝向";
-            secondary="稍停一下，等下一个箭头";
+            secondary=guidance.waitingForGrid?"保持这面朝镜头，露出被挡的格子":
+                    confirmView?"稍停一下，不用重复拧":"稍停一下，等下一个箭头";
         }else if(wrong&&ready){
             boolean same=next()/3==other/3;
             primary=(half?"半圈还差 ":same?"调整 · ":"先转回 · ")+motion(shown)+(shown%3==1?" 180°":" 90°");
@@ -385,7 +389,8 @@ final class Practice extends FrameLayout {
             if(mode==CONFLICT){
                 primary="图案与记录不符";secondary="先别拧层 · 让完整一面入镜";
             }else if(target>=0){
-                primary="让"+COLORS[target]+"色中心朝向镜头";secondary="只翻整颗 · 不拧层";
+                primary="让"+COLORS[target]+"色中心朝向镜头";
+                secondary=guidance.checkingTurn()?"核对上一步 · 只翻整颗，别拧层":"只翻整颗 · 不拧层";
             }else{
                 primary="让一个完整的面朝向镜头";
                 secondary=confirmView?"正在核对 · 别重复拧":"先别拧层，等箭头出现";
@@ -458,7 +463,7 @@ final class Practice extends FrameLayout {
         });
     }
     private void help(){
-        prompt("用后置镜头跟练","按手机画面看方向。后置镜头对着魔方，让一个面完整入镜。上方小魔方按已确认的颜色跟随握法。\n\n蓝色宽箭头 · 整颗换面\n握住所有层，整颗一起转。例如箭头向左，就把眼前这一面往屏幕左边送，让右侧面转到镜头前。换面不计步，等绿色箭头出现再拧。\n\n绿色箭头 · 只拧一层\nU 上、R 右、F 前、D 下、L 左。′ 表示从这一层正对着看逆时针转，2 表示半圈。转好停一下，别重复拧。\n\n如果正面还不足以判断，按蓝色箭头换面即可，不用找特定倾角，也不用转回来。系统能利用自然露出的侧面辅助核对。手指可以遮住少量格子。\n\n只拧错一步时可跟提示退回或重新计算。连续误拧多步请重新录入。点监测条可查看相机、分析、姿态和绘制帧率。","继续",null);
+        prompt("用后置镜头跟练","按手机画面看方向。后置镜头对着魔方，让一个面完整入镜。上方小魔方按已确认的颜色跟随握法。\n\n蓝色宽箭头 · 整颗换面\n握住所有层，整颗一起转。例如箭头向左，就把眼前这一面往屏幕左边送，让右侧面转到镜头前。换面不计步，等绿色箭头出现再拧。\n\n绿色箭头 · 只拧一层\nU 上、R 右、F 前、D 下、L 左。′ 表示从这一层正对着看逆时针转，2 表示半圈。转好停一下，别重复拧。\n\n手指暂时遮挡时，保持当前朝向，露出格子即可。转好后等镜头核对，别重复拧。只有要转的层看不见或当前图案分不清动作、朝向时，才需要换面。自然露出的侧面也能辅助核对。\n\n只拧错一步时可跟提示退回或重新计算。连续误拧多步请重新录入。点监测条可查看相机、分析、姿态和绘制帧率。","继续",null);
     }
 
     private final class Lens extends View {

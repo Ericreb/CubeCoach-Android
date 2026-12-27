@@ -73,7 +73,7 @@ final class SideHint {
         }
         if(hi==g){
             if((r-b)*100>=d*65)return 3;
-            if((r-b)*100<=d*38&&(b-r)*100<=d*78)return 2;
+            if(VisibleGrid.green(r,g,b,d,78))return 2;
             return -1;
         }
         return (r-g)*100<=d*48?5:-1;

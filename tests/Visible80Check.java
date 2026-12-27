@@ -67,6 +67,43 @@ public final class Visible80Check{
         none(s,null);none(s,new int[5]);none(new Scan(2),p);
         Arrays.fill(p,0xffe03a42);none(s,p);
     }
+    private static void lime(){
+        Scan s=square();
+        byte[] out=new byte[9];
+        // Fluorescent green can fall outside the strict reader's old
+        // interval while the native grid has already classified it green.
+        for(int color:new int[]{0x419803,0x58ca13,0x65dc0e}){
+            int[] p=sample();
+            cover(p,48,88,44,44,color);
+            cover(p,98,88,44,44,0xa5b600);
+            check(VisibleGrid.read(s,p,out)==9&&out[0]==2&&out[1]==3,"lime next to yellow");
+            cover(p,45,85,20,50,0xd59572);
+            check(VisibleGrid.read(s,p,out)==9&&out[0]==2,"partially exposed lime");
+            cover(p,45,85,25,50,0xa5b600);
+            check(VisibleGrid.read(s,p,out)==8&&out[0]<0,"split lime/yellow");
+        }
+        for(int reject:new int[]{0x66cc00,0x75cc00,0x225000,0x8ac85a}){
+            int[] p=sample();
+            cover(p,48,88,44,44,reject);
+            check(VisibleGrid.read(s,p,out)==8&&out[0]<0,"borderline, dark or muted "+Integer.toHexString(reject));
+        }
+        byte[] face={0,2,1,4,3,1,1,4,5};
+        int[] image=FlowCheck.frame(face,0,0,120,160,150);
+        for(int i=0;i<image.length;i++){
+            if((image[i]&0xffffff)==FlowCheck.COLOR[2])image[i]=0xff419803;
+            if((image[i]&0xffffff)==FlowCheck.COLOR[3])image[i]=0xffa5b600;
+        }
+        CaptureFusion fusion=new CaptureFusion();
+        Scan live=new Scan(3);live.follow=true;
+        byte[] state=ScanCheck.empty(3);
+        boolean saved=false;
+        for(int i=0;i<10;i++){
+            long now=1000+50*i;
+            live.push(image,W,H,.5f,.5f,.68f,now);
+            saved|=fusion.push(live,image,state,null,now,true);
+        }
+        check(saved&&fusion.rawSafe&&Arrays.equals(fusion.preview,face),"native / fusion green and yellow agreement");
+    }
     private static void replay(){
         byte[] out=new byte[9];
         int located=0,read=0,covered=0;
@@ -97,6 +134,6 @@ public final class Visible80Check{
             read+"/90 complete, covered "+covered+"/24 partial.");
     }
     public static void main(String[] args){
-        partial();replay();
+        partial();lime();replay();
     }
 }

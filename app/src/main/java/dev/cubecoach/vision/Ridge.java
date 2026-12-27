@@ -53,7 +53,7 @@ final class Ridge {
         }
         if(m==g){
             if((r-b)*100>=d*65)return 3;
-            return (r-b)*100<=d*38&&(b-r)*100<=d*78?2:-1;
+            return VisibleGrid.green(r,g,b,d,78)?2:-1;
         }
         return (r-g)*100<=d*48?5:-1;
     }

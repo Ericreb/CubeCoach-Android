@@ -171,7 +171,7 @@ final class FrontTurn {
         }
         if(max==g){
             if((r-b)*100>=65*d)return 3;
-            return (r-b)*100<=38*d&&(b-r)*100<=78*d?2:-1;
+            return VisibleGrid.green(r,g,b,d,78)?2:-1;
         }
         return (r-g)*100<=48*d?5:-1;
     }

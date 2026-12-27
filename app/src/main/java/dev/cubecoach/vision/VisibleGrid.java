@@ -58,6 +58,13 @@ final class VisibleGrid {
         }finally{q.plane=null;}
     }
 
+    // Shared by the strict camera readers once green is the brightest
+    // channel. Allow lime only with ample light and chroma. Leave a gap
+    // before both the native yellow threshold (52) and stricter votes (61+).
+    static boolean green(int r,int g,int b,int d,int cyanLimit){
+        int limit=g>=96&&d*100>=g*72?46:38;
+        return (r-b)*100<=d*limit&&(b-r)*100<=d*cyanLimit;
+    }
     // Deliberate gaps between classes. Warm, weakly saturated patches
     // (commonly fingers) should not become orange, red or white votes.
     // Face order is U R F D L B, unlike Engine's raw palette.
@@ -78,7 +85,7 @@ final class VisibleGrid {
         }
         if(m==g){
             if((r-b)*100>=d*61)return 3;
-            return (r-b)*100<=d*38&&(b-r)*100<=d*79?2:-1;
+            return green(r,g,b,d,79)?2:-1;
         }
         return (r-g)*100<=d*48?5:-1;
     }

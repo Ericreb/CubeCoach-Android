@@ -341,7 +341,13 @@ final class Follow {
         }
         if(!base.tracker.unchanged||!base.tracker.armed)return false;
         if(pending>=0&&g/4==pending/4){
-            if(g!=pending||changed){waitSide();return false;}
+            // A gap alone must not strand a previously offered strip. Only
+            // restore it from a fresh, unique BEFORE that excludes every
+            // orientation of the intended outcome. A roll stays ambiguous.
+            boolean original=g==pending&&base.settled&&
+                    Grip.matches(3,base.tracker.state,s.cells)==(1<<g)&&
+                    Grip.matches(3,base.tracker.after[base.move],s.cells)==0;
+            if(g!=pending||changed&&!original){waitSide();return false;}
         }else clear();
         int best=Witness.edge(base,g);
         if(best>=0&&base.phase!=CONFLICT){

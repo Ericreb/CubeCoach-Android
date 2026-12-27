@@ -10,13 +10,35 @@ final class Guidance {
     int phase,edge=-1,center=-1;
     boolean offered;
     private int anchor=-1,source=-1,sourceGrip=-1;
-    private long missing=-1,arrived=-1;
+    // Only *settled, explainable* images can accumulate evidence that a
+    // different view is needed. An interruption never spends this budget.
+    private int proofKey=-1;
+    private long firstProof,lastProof;
+    private int proofFrames;
+    private void breakProof(){proofKey=-1;proofFrames=0;}
+    private boolean sustained(Scan s,long now){
+        int key=0;
+        for(byte cell:s.cells)key=key*6+cell;
+        if(key!=proofKey||now<=lastProof||now-lastProof>260){
+            firstProof=now;proofKey=key;proofFrames=0;
+        }
+        lastProof=now;
+        return ++proofFrames>=3&&now-firstProof>=(offered?550:320);
+    }
     private boolean blind;
+    private boolean verify,hiddenLayer;
+    boolean checkingTurn(){return verify;}
+    String reason(){
+        if(verify)return "核对上一步";
+        if(hiddenLayer)return "看清背层";
+        return blind?"看清转动的行列":"辨认朝向";
+    }
+    boolean waitingForGrid,indistinguishable;
     private void clear(){
         phase=NONE;
         edge=center=source=sourceGrip=-1;
-        missing=arrived=-1;
-        blind=false;
+        breakProof();
+        blind=verify=hiddenLayer=waitingForGrid=indistinguishable=false;
     }
     void reset(){clear();offered=false;anchor=-1;}
 
@@ -58,7 +80,8 @@ final class Guidance {
         center=b.n==3&&g>=0?Witness.neighbor(g,edge)/4:-1;
         phase=SWITCH;
         blind=rear;
-        arrived=-1;
+        verify=offered&&!rear;
+        breakProof();
     }
     private static int observed(Sight b,Scan s){
         if(!s.located||s.oblique||!s.aligned||s.quality!=b.n*b.n||s.seen!=s.quality)return -1;
@@ -67,11 +90,27 @@ final class Guidance {
         // without pretending to know the physical face or its orientation.
         return 6+(((s.cells[0]*6+s.cells[1])*6+s.cells[2])*6+s.cells[3]);
     }
+    // Rank edges over the possible grips. A view that separates a real
+    // tie takes precedence over a generally informative pattern.
+    private static int bestEdge(Sight b,int grips,int witnesses){
+        int best=-1,score=-1;
+        for(int e=0;e<4;e++){
+            int total=0;
+            for(int bits=grips;bits!=0;bits&=bits-1){
+                int g=Integer.numberOfTrailingZeros(bits);
+                int face=Witness.neighbor(g,e)/4;
+                total+=b.score[face];
+                if(witnesses>0&&(witnesses&(1<<face))!=0)total+=500;
+            }
+            if(total>score){score=total;best=e;}
+        }
+        return best;
+    }
     // Called once per delivered camera frame, never from a timer or paint.
     // A projected continuation may only redisplay a previously shown step.
     int present(Follow f,Scan s,int cue,int g,boolean projected,boolean retained,long now){
         Sight b=f.base;
-        if(projected&&(!offered||blind||cue>=15))cue=-1;
+        if(projected&&(!offered||edge>=0||center>=0||cue>=15))cue=-1;
         boolean same=cue>=0&&cue<15&&g>=0&&b.other<0&&b.sameStrip(g/4);
         if(cue>=0&&cue<15&&g>=0&&!same){
             clear();
@@ -80,66 +119,97 @@ final class Guidance {
             }
             return cue;
         }
-        if((same||cue>=15&&cue<18)&&g>=0){
+        if(!projected&&(same||cue>=15&&cue<18)&&g>=0){
             if(!blind||sourceGrip!=g)request(b,g,b.n==3?g/4:observed(b,s),
                     Grip.world(g,cue/3),b.other>=0,true);
+            hiddenLayer=cue>=15;
             phase=SWITCH;
-            arrived=-1;
             return -1;
         }
         if(retained&&offered&&!blind){clear();return -1;}
 
         int front=observed(b,s);
-        if(edge>=0){
-            // A named destination is a suggestion. The first verified
-            // new grip wins, even if it came from the other direction.
-            if(front>=0&&front!=source&&s.stable){
-                if(arrived<0)arrived=now;
-                phase=WAIT;
-                if(now-arrived<1050)return -1;
-                // Symmetric or indecisive landing. Do not keep directing
-                // the old arrow around the cube. Give one usable center.
-                if(b.n==2){
-                    int next=Grip.single(Grip.matches(2,b.tracker.state,s.cells));
-                    int lastEdge=edge;
-                    request(b,next,front,b.move/3,false,false);
-                    if(next<0)edge=(lastEdge&1)==1?0:1;
-                    return -1;
-                }
-                phase=NONE;
-                edge=-1;
-                center=b.fallback()!=front?b.fallback():-1;
-                source=front;blind=false;
+        // A new center invalidates the old screen direction immediately.
+        // Keep a justified request over a brief loss of the original face.
+        boolean changed=b.n==3?s.located&&!s.oblique&&s.cells[4]>=0&&s.cells[4]!=source:
+                front>=0&&front!=source;
+        if(edge>=0||center>=0){
+            if(!changed){
+                phase=edge>=0?SWITCH:NONE;
                 return -1;
             }
-            if(front==source)arrived=-1;
-            phase=arrived>=0?WAIT:SWITCH;
-            return -1;
+            clear();
         }
-        if(arrived>=0&&front==source)return -1;
+        waitingForGrid=front<0;
+        indistinguishable=false;
         if(!offered&&b.phase!=Sight.PIVOT&&b.phase!=Sight.VERIFY&&!f.orient&&!f.checking){
-            phase=NONE;return -1;
+            phase=NONE;breakProof();return -1;
         }
         phase=WAIT;
-        if(missing<0||now<missing)missing=now;
-        // While a turn is in flight, an occlusion is normal. Allow the
-        // exact and partial matchers to settle before requesting any move.
-        if(f.frontPending()||now-missing<(offered?950:320))return -1;
-        if(front<0||!s.stable){
-            // A measured pair may finish the check during a natural turn.
-            // Give it time. Never direct a regrip from a lost camera pose.
-            if(now-missing>2100){phase=NONE;center=b.n==3?b.fallback():-1;}
+        // Sight may be collecting votes after a gap, even when the grid
+        // detector already calls the picture stable. Give it first refusal.
+        if(front<0||!s.stable||!b.settled||f.frontPending()||f.flank!=null||
+                f.partial.masked||f.movement==Motion.MOVING){
+            breakProof();return -1;
+        }
+        int before=Grip.matches(b.n,b.tracker.state,s.cells);
+        int after=offered?Grip.matches(b.n,b.tracker.after[b.move],s.cells):0;
+        // A misread sticker can describe no legal view. Another viewpoint
+        // cannot validate a nonexistent state. Wait for a fresh reading.
+        if(before==0&&after==0&&(!offered||b.tracker.choices==0)){
+            waitingForGrid=true;
+            breakProof();return -1;
+        }
+        // For a visible move with a unique initial grip, the original
+        // picture alone is positive evidence for staying on this face.
+        if(offered&&b.other<0&&after==0&&anchor>=0&&before==(1<<anchor)){
+            breakProof();return -1;
+        }
+        if(!sustained(s,now))return -1;
+        int pose=Grip.single(before|after);
+        int axis=b.other>=0?b.other/3:b.move/3;
+        if(b.other>=0)pose=Grip.single(Grip.matches(b.n,b.tracker.after[b.other],s.cells));
+        int witnesses=offered&&after!=0&&b.other<0?b.witnessFaces():-1;
+        if(witnesses==0&&b.n==2&&b.phase==Sight.VERIFY&&b.tracker.armed){
+            // Some pocket-cube patterns have exactly the same six single
+            // views for both directions. Do not cycle through them forever.
+            indistinguishable=true;
             return -1;
         }
-        int pose=Grip.single(Grip.matches(b.n,b.tracker.state,s.cells));
-        if(offered){
-            int after=Grip.single(Grip.matches(b.n,b.tracker.after[b.move],s.cells));
-            if(after>=0)pose=after;
-            // After a front twist vs a roll the same image can have two
-            // different tops. Give a direction only, not a guessed color.
-            if(anchor>=0&&anchor/4==front&&anchor!=pose&&front==b.move/3)pose=-1;
+        if(b.n==3&&pose<0&&front%3!=axis%3){
+            // Different rolls can imply different physical directions.
+            // Name a useful center instead of inventing a left/right arrow.
+            int goal=b.goal>=0&&b.goal!=front?b.goal:b.fallback();
+            if(goal<0||goal==front){
+                for(int i=0;i<6;i++)if(i!=front&&i%3!=axis%3&&
+                        (goal<0||goal==front||b.score[i]>b.score[goal]))goal=i;
+            }
+            if(goal>=0&&goal!=front){
+                phase=NONE;source=front;center=goal;verify=offered;
+                breakProof();
+            }
+            return -1;
         }
-        request(b,pose,front,b.move/3,false,false);
+        // A front turn and a whole-cube roll can look alike. All four
+        // directions show an adjacent strip. Rank them assuming the intended
+        // turn for convenience only; never predict or count a center.
+        int planningPose=pose<0?Grip.single(after):pose;
+        request(b,planningPose,front,axis,b.other>=0,false);
+        if(pose<0)center=-1;
+        if(witnesses>0){
+            int candidate=bestEdge(b,after,witnesses);
+            if(b.n==3&&pose>=0){
+                int neighbor=Witness.neighbor(pose,candidate)/4;
+                if((witnesses&(1<<neighbor))==0){
+                    // No adjacent face can decide it. One named destination
+                    // is clearer than two successive 90-degree instructions.
+                    edge=-1;phase=NONE;center=Integer.numberOfTrailingZeros(witnesses);
+                    return -1;
+                }
+                center=neighbor;
+            }
+            edge=candidate;
+        }else if(b.n==2&&planningPose<0)edge=bestEdge(b,after!=0?after:before,-1);
         return -1;
     }
 }

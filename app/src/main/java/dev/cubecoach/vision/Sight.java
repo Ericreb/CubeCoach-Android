@@ -109,6 +109,18 @@ final class Sight {
         }
         return pick<0?preferred:pick;
     }
+    // Only rank a new viewpoint. No predicted color enters the matcher.
+    // Even a face that would be useless alone can split a known tie.
+    int witnessFaces(){
+        int expected=mask(move);
+        if((ambiguousMask&expected)==0||ambiguousMask==expected)return -1;
+        int useful=0;
+        for(int f=0;f<6;f++){
+            int options=tracker.candidates(face(tracker.after[move],f));
+            if((options&ambiguousMask)==expected)useful|=1<<f;
+        }
+        return useful;
+    }
     void resetVotes(){
         first=last=0;votes=0;cue=-1;pose=-1;
         ambiguousMask=0;ambiguousFace=-1;
