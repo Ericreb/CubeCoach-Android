@@ -12,7 +12,7 @@ try {
     }
     & "$bin/javac.exe" -encoding UTF-8 -d $output $targets
     if($LASTEXITCODE){throw "JVM test build failed"}
-    foreach($name in @('Free13Check','Guidance10Check','Guide70Check','Recorded11Check',
+    foreach($name in @('Recorded14Check','Hints14Check','Free13Check','Guidance10Check','Guide70Check','Recorded11Check',
         'Continuity10Check','OcclusionGuidanceCheck','AlignmentCheck','LiveGeometryCheck',
         'Model61Check','FreeStress','Arc13Check')){
         & "$bin/java.exe" -Xmx256m -cp $output "dev.cubecoach.vision.$name"

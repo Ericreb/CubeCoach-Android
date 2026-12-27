@@ -40,7 +40,56 @@ final class Guidance {
         breakProof();
         blind=verify=hiddenLayer=waitingForGrid=indistinguishable=false;
     }
-    void reset(){clear();offered=false;anchor=-1;}
+    private int rearGrip=-1,rearFrames;
+    private long rearStart,rearLast,lostSince=-1;
+    void reset(){clear();offered=false;anchor=-1;rearGrip=-1;rearFrames=0;}
+
+    // A confirmed face identifies the back layer of the NEXT step even
+    // before its first frame arrives. Never inherit a turn, a vote or a
+    // remembered display pose. A blue request does not arm the tracker.
+    void handoff(Sight next,int measuredGrip){
+        if(next==null||next.n!=3||measuredGrip<0||measuredGrip>=24||offered||
+                Grip.local(measuredGrip,next.move)<15)return;
+        request(next,measuredGrip,measuredGrip/4,next.move/3,false,true);
+        hiddenLayer=true;
+    }
+
+    // A rear twist leaves the front unchanged. PartialGuide rightly
+    // refuses to treat this as a BEFORE or AFTER. For a view request only,
+    // the visible stickers can still identify the orientation of this face.
+    private int rearPose(Follow f,Scan s){
+        Sight b=f.base;
+        if(offered||b.n!=3||b.other>=0||b.phase==Sight.CONFLICT||!s.located||
+                !s.aligned||s.oblique||s.evidence<60||f.flank!=null||
+                f.movement==Motion.MOVING||f.movement==Motion.ROLLED)return -1;
+        byte[] grid=f.partial.masked?f.partial.cells:s.cells;
+        int face=(b.move/3+3)%6;
+        if(grid[4]!=face||s.cells[4]!=face||Witness.seen(grid)<7)return -1;
+        int match=-1;
+        for(int g=4*face;g<4*face+4;g++){
+            int errors=0;
+            for(int i=0;i<9;i++)if(grid[i]>=0){
+                if(s.cells[i]>=0&&grid[i]!=s.cells[i])return -1;
+                if(grid[i]!=b.tracker.state[Witness.index(g,i)])errors++;
+            }
+            if(errors==1||errors==0&&match>=0)return -1;
+            if(errors==0)match=g;
+        }
+        return match;
+    }
+    private void checkRear(Follow f,Scan s,long now){
+        int g=rearPose(f,s);
+        if(g<0||g!=rearGrip||now<=rearLast||now-rearLast>240){
+            rearStart=now;rearFrames=0;rearGrip=g;
+        }
+        rearLast=now;
+        if(g<0)return;
+        // A roll can keep the center color but change where the named
+        // neighbor is. Retire that direction until the new roll settles.
+        if(hiddenLayer&&sourceGrip!=g)edge=-1;
+        if(++rearFrames>=4&&now-rearStart>=300&&(!hiddenLayer||sourceGrip!=g||edge<0))
+            handoff(f.base,g);
+    }
 
     // A matcher may arm itself on a BEFORE image even when its suggested
     // layer is hidden. A regrip alone must never enable accepting that step.
@@ -74,6 +123,7 @@ final class Guidance {
         return selected;
     }
     private void request(Sight b,int g,int front,int axis,boolean correction,boolean rear){
+        lostSince=-1;
         source=front;
         sourceGrip=g;
         edge=side(b,g,axis,correction,offered&&!rear);
@@ -120,7 +170,7 @@ final class Guidance {
             return cue;
         }
         if(!projected&&(same||cue>=15&&cue<18)&&g>=0){
-            if(!blind||sourceGrip!=g)request(b,g,b.n==3?g/4:observed(b,s),
+            if(!blind||sourceGrip!=g||edge<0)request(b,g,b.n==3?g/4:observed(b,s),
                     Grip.world(g,cue/3),b.other>=0,true);
             hiddenLayer=cue>=15;
             phase=SWITCH;
@@ -133,12 +183,23 @@ final class Guidance {
         // Keep a justified request over a brief loss of the original face.
         boolean changed=b.n==3?s.located&&!s.oblique&&s.cells[4]>=0&&s.cells[4]!=source:
                 front>=0&&front!=source;
-        if(edge>=0||center>=0){
-            if(!changed){
-                phase=edge>=0?SWITCH:NONE;
-                return -1;
+        if((edge>=0||center>=0)&&changed)clear();
+        if(!offered&&b.n==3)checkRear(f,s,now);
+        // After a prolonged loss the previous screen direction is unsafe:
+        // the user may already have followed it. Keep the color destination
+        // if known, otherwise allow the framing/recovery hints to take over.
+        if(edge>=0){
+            boolean visible=b.n==3?s.located&&!s.oblique&&s.cells[4]==source:front==source&&front>=0;
+            if(visible)lostSince=-1;
+            else if(lostSince<0)lostSince=now;
+            else if(now-lostSince>=800){
+                if(center>=0)edge=-1;
+                else clear();
             }
-            clear();
+        }
+        if(edge>=0||center>=0){
+            phase=edge>=0?SWITCH:NONE;
+            return -1;
         }
         waitingForGrid=front<0;
         indistinguishable=false;

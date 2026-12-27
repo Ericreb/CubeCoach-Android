@@ -352,6 +352,7 @@ public final class InputActivity extends Ui implements Feed.Listener {
         front=false;video=true;requestGuide=false;inReview=false;
         int first=pose.face<0?face*4:pose.face*4+pose.turns;
         guide=new Practice(this,n,restored!=null?restored.getByteArray("guide"):state,first,restored);
+        guide.watch();
         stack.addView(guide,new FrameLayout.LayoutParams(-1,-1));
         editor.setVisibility(View.GONE);board.image=null;
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -389,6 +390,7 @@ public final class InputActivity extends Ui implements Feed.Listener {
         stop();video=true;refresh();
         if(!live)return;
         feed=new Feed(this,false,front,n,getWindowManager().getDefaultDisplay().getRotation()*90,this);
+        if(guide!=null)guide.watch();
         feed.start();
     }
     private void resetScan(){pairChoice=null;pairCount=0;lastUp=-1;upStreak=0;scan.reset();solidCapture.reset();fusion.reset();if(save!=null&&video)enabled(save,false);if(board!=null)board.invalidate();}

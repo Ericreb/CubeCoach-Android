@@ -1,5 +1,5 @@
-# Build the 0.13.0 Java/UI changes on Windows. Reuse only the four native
-# libraries from the verified 0.12.0 APK. Native source and JNI ABI unchanged.
+# Build the 0.14.0 Java/UI changes on Windows. Reuse only the four native
+# libraries from the verified 0.13.0 APK. Native source and JNI ABI unchanged.
 param(
     [Parameter(Mandatory=$true)][string]$PreviousApk,
     [Parameter(Mandatory=$true)][string]$BuildTools,
@@ -17,13 +17,13 @@ $android=(Resolve-Path -LiteralPath $AndroidJar).Path
 $prev=(Resolve-Path -LiteralPath $PreviousApk).Path
 $key=(Resolve-Path -LiteralPath $Keystore).Path
 if(!$env:COACH_KEY_PASS){ throw 'Set COACH_KEY_PASS before building' }
-if((Get-FileHash -LiteralPath $prev).Hash -ne '7cfed28f08b556ffa06722452c86d041135fb96e203b005739c76e78cac2673e'){ throw 'Expected CubeCoach-0.12.0.apk' }
+if((Get-FileHash -LiteralPath $prev).Hash -ne '5807f94173b9205c59e7799bbfa967b391809405fefc19accff587dabc4b5283'){ throw 'Expected CubeCoach-0.13.0.apk' }
 Push-Location "$PSScriptRoot/.."
 try {
     $src="app/src/main"
     $tmp="out/pkg-"+[guid]::NewGuid().ToString('N').Substring(0,8)
     foreach($sub in @('java','classes','dex','lib')){ New-Item -ItemType Directory -Path "$tmp/$sub" -Force | Out-Null }
-    $manifest=(Get-Content "$src/AndroidManifest.xml" -Encoding UTF8 -Raw).Replace('<manifest ', '<manifest package="dev.cubecoach.vision.auto" android:versionCode="16" android:versionName="0.13.0" ').Replace('<application ', '<application android:extractNativeLibs="true" ')
+    $manifest=(Get-Content "$src/AndroidManifest.xml" -Encoding UTF8 -Raw).Replace('<manifest ', '<manifest package="dev.cubecoach.vision.auto" android:versionCode="17" android:versionName="0.14.0" ').Replace('<application ', '<application android:extractNativeLibs="true" ')
     [IO.File]::WriteAllText((Join-Path (Get-Location) "$tmp/AndroidManifest.xml"),$manifest,[Text.UTF8Encoding]::new($false))
     Invoke-BuildTool "$bt/aapt2.exe" @('compile','--dir',"$src/res",'-o',"$tmp/res.zip")
     Invoke-BuildTool "$bt/aapt2.exe" @('link','--custom-package','dev.cubecoach.vision','-I',$android,'--min-sdk-version','26','--target-sdk-version','35','--manifest',"$tmp/AndroidManifest.xml",'--java',"$tmp/java",'-o',"$tmp/base.apk","$tmp/res.zip")
@@ -45,7 +45,7 @@ try {
             try { $from.CopyTo($to) } finally { $to.Dispose(); $from.Dispose() }
         }
     } finally { $archive.Dispose(); $base.Dispose() }
-    $out="out/CubeCoach-0.13.0.apk"
+    $out="out/CubeCoach-0.14.0.apk"
     Invoke-BuildTool "$bt/zipalign.exe" @('-f','-P','16','4',"$tmp/base.apk","$tmp/aligned.apk")
     Invoke-BuildTool "$java/java.exe" @('-jar',"$bt/lib/apksigner.jar",'sign','--ks',$key,'--ks-pass','env:COACH_KEY_PASS','--key-pass','env:COACH_KEY_PASS','--out',$out,"$tmp/aligned.apk")
     Invoke-BuildTool "$java/java.exe" @('-jar',"$bt/lib/apksigner.jar",'verify','--verbose','--print-certs',$out)
