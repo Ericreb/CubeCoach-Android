@@ -10,10 +10,11 @@ import java.util.Arrays;
 final class Comfort {
     private Comfort(){}
     private static final int STRONG=140, SHORT=8;
-    // Relative effort, not milliseconds or solver move counts. The rear
-    // layer is hidden from the front, especially hard to follow through
-    // a half turn. Keep the hard limit of two extra turns on long routes.
-    private static final int TURN=10, TILT=8, FAR=18, FAR_HALF=24, PIVOT=50;
+    // Relative effort, not milliseconds or solver move counts. In the
+    // present grip a rear turn hides the entire moving layer. A rear half
+    // turn also hides the intermediate quarter. Prefer visible strips and
+    // avoid starting with a request for extra evidence or a new grip.
+    private static final int TURN=10, TILT=12, FAR=42, FAR_HALF=64, PIVOT=108, OPEN=26;
 
     /** Called by the solution worker, never by a camera callback. Score
      * each candidate once for all six starts and keep the original on ties. */
@@ -30,13 +31,16 @@ final class Comfort {
         Arrays.fill(chosen,best);
         if(state==null||state.length!=54||best==null||best.length<=SHORT||bank==null)return chosen;
         int[] lowest=null;
-        for(int[] candidate:bank){
+        for(int j=0;j<bank.length;j++){
+            int[] candidate=bank[j];
             if(Thread.currentThread().isInterrupted()){
                 Arrays.fill(chosen,best);
                 break;
             }
             if(candidate==null||candidate.length<best.length||candidate.length>best.length+2||
                     Arrays.equals(candidate,best))continue;
+            // Extended candidate pools share the six manual winners.
+            if(j>=6&&j<24&&bank[(j-6)/3]==candidate)continue;
             if(lowest==null){
                 lowest=new int[7];
                 Plan original=new Plan(state,best,0);
@@ -85,6 +89,7 @@ final class Comfort {
      * Per-face counts let host tests audit the estimate separately from HTM. */
     static final class Plan {
         final int[] pivots=new int[6],tilts=new int[6];
+        final int[] rear=new int[6],rearHalf=new int[6];
         private final int[] cost=new int[6];
         private int preferred=-1;
         private boolean valid;
@@ -110,8 +115,12 @@ final class Comfort {
                 for(int f=0;f<6;f++){
                     int price=views[i][f];
                     if(price<0)continue;
-                    cost[f]+=TURN+price;
+                    cost[f]+=TURN+price+(i==0&&price>0?OPEN:0);
                     if(price>0)tilts[f]++;
+                    if(path[index+i]/3==(f+3)%6){
+                        rear[f]++;
+                        if(path[index+i]%3==1)rearHalf[f]++;
+                    }
                     if(backup<0||cost[f]<cost[backup])backup=f;
                     if(scores[i][f]>=STRONG&&(best<0||cost[f]<cost[best]||
                             cost[f]==cost[best]&&scores[i][f]>scores[i][best]))best=f;
@@ -122,9 +131,11 @@ final class Comfort {
                     // No strong view can occur e.g. in a symmetric endgame.
                     // Charge for a regrip even if further checks may be needed.
                     int q=pick>=0?pick:f;
-                    cost[f]=cost[q]+PIVOT+(pick<0?TURN+TILT:0);
+                    cost[f]=cost[q]+PIVOT+(pick<0?TURN+TILT:0)+(i==0?OPEN:0);
                     pivots[f]=pivots[q]+1;
                     tilts[f]=tilts[q]+(pick<0?1:0);
+                    rear[f]=rear[q];
+                    rearHalf[f]=rearHalf[q];
                 }
             }
         }

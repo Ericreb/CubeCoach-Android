@@ -180,6 +180,25 @@ public final class FrameTest extends Instrumentation {
             s+=" "+((TextView)get(guide,key)).getText();
         Log.i(TAG,s);
     }
+    // Test app only. Export a rendered Android view of a synthetic scene
+    // on explicit request, never when running the ordinary tests.
+    private void snapshot(String name)throws Exception{
+        if(!params.containsKey("panels"))return;
+        SystemClock.sleep(850);
+        final android.graphics.Bitmap[] image={null};
+        sync(()->{
+            android.view.View root=(android.view.View)guide;
+            image[0]=android.graphics.Bitmap.createBitmap(root.getWidth(),root.getHeight(),
+                android.graphics.Bitmap.Config.ARGB_8888);
+            root.draw(new android.graphics.Canvas(image[0]));
+        });
+        java.io.File target=new java.io.File(a.getExternalFilesDir(null),name+".png");
+        try(java.io.FileOutputStream out=new java.io.FileOutputStream(target)){
+            check(image[0].compress(android.graphics.Bitmap.CompressFormat.PNG,100,out),"failed snapshot");
+        }
+        image[0].recycle();
+        Log.i(TAG,"snapshot "+target);
+    }
     private void runPractice()throws Exception{
         boolean longer=params.containsKey("long");
         setup(longer);
@@ -210,11 +229,22 @@ public final class FrameTest extends Instrumentation {
             turn.invoke(null,3,cube,6);
             observe(4,2,1,15,-1);
             sync(()->{log("BACK");check((Integer)get(get(guide,"follow"),"edge")==1,"expected right tilt");});
+            sync(()->{
+                check((Integer)get(get(guide,"guidance"),"phase")==0,"tilt shown during rear cue");
+                check(((TextView)get(guide,"status")).getText().toString().contains("背层上沿向左"),"B action");
+            });
+            snapshot("rear");
             show(-1,0,4);
             sync(()->{log("COVERED");check((Integer)get(guide,"shown")==-1,"stale cue");});
             turn.invoke(null,3,cube,3);
             show(4,2,7);
             sync(()->{log("TILT");check((Integer)get(guide,"idx")==1,"blind back count");});
+            sync(()->{
+                Object hint=get(guide,"guidance");
+                check((Integer)get(hint,"phase")==2,"missing tilt overlay");
+                check((Integer)get(hint,"edge")==1&&(Integer)get(hint,"center")==5,"wrong tilt color");
+            });
+            snapshot("tilt");
             boolean equal=params.containsKey("equal");
             int[][] views=new int[2][];
             Object[] readings=new Object[2];
@@ -251,6 +281,7 @@ public final class FrameTest extends Instrumentation {
                     log("DUAL");
                     check(Arrays.equals((byte[])get(guide,"state"),cube),"dual state");
                 });
+                snapshot("dual");
                 SystemClock.sleep(Integer.parseInt(params.getString("screenshot","0"))*1000L);
             }
             observe(4,2,2,4,-1);

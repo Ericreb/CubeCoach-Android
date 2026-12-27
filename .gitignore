@@ -13,3 +13,9 @@ firmware/sdkconfig
 firmware/sdkconfig.old
 firmware/dependencies.lock
 firmware/managed_components/
+
+# Outputs of the separate Android instrumentation test
+tests/android/classes/
+tests/android/dex/
+tests/android/code.jar
+*.apk.idsig

@@ -12,6 +12,7 @@ final class Follow {
     final PartialGuide partial=new PartialGuide();
     private final Witness witness=new Witness();
     private final Motion motion=new Motion();
+    private final FrontTurn front=new FrontTurn();
     int edge=-1, glimpse=-1, movement;
     boolean checking,more,orient;
     // Raw geometry comes from flank, or the native Scan when flank is null.
@@ -34,13 +35,14 @@ final class Follow {
     private boolean uncertain,fromFlat;
     private float lastRoll,lastX,lastY,lastSize;
     Follow(Sight b){base=b;}
+    boolean frontPending(){return issued>=0&&front.pending();}
     void reset(){
         pending=requested=lastKey=lastSeen=edge=glimpse=-1;
         anchored=orient=fixIssued=checking=changed=false;votes=movement=0;movingUntil=until=0;
         clearPair();anchorGrip=-1;
         heldCue=heldGrip=heldEdge=issued=-1;
         holdUntil=lastView=0;verifying=uncertain=false;
-        motion.reset();base.resetVotes();partial.reset();
+        motion.reset();base.resetVotes();partial.reset();front.reset();
     }
     private void clearPair(){
         flank=null;pairGrip=pairEdge=-1;pairResult=Witness.UNKNOWN;swapped=false;
@@ -82,7 +84,7 @@ final class Follow {
     // Share the same verification gate between native complete pairs and
     // shallow-tilt fits. Do not merge sticker samples from different times.
     private boolean pair(byte[] a,byte[] b,int side,float tilt,long now){
-        partial.reset();base.interrupt();base.gap();
+        front.reset();partial.reset();base.interrupt();base.gap();
         int result=pairResult=witness.read(base,a,b,side);
         if(result==Witness.UNKNOWN||!base.tracker.armed&&result!=Witness.BEFORE){
             // A new observation must first establish the expected BEFORE
@@ -251,6 +253,12 @@ final class Follow {
         int result=PartialGuide.NONE;
         if(base.other>=0||pixels==null)partial.reset();
         else result=partial.update(base,s,pixels,now);
+        int turn=front.update(base,s,pixels,partial,issued,heldGrip,top,now);
+        if(turn>=0){
+            clear();anchorGrip=turn;partial.active=false;
+            base.partial(turn,true);
+            return true;
+        }
         // The full-color voter may keep counting real clear frames during a
         // handoff, but may not turn a masked sample into a completed move.
         // Partial frames break consecutive full votes, and vice versa for

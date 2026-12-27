@@ -42,6 +42,9 @@ final class Grip {
      * required opening turn. Discard solutions that immediately undo that
      * requirement even if separated by commuting turns of the opposite face. */
     static int[] opening(int n,byte[] state,int f,int[] main){
+        return opening(n,state,f,main,null);
+    }
+    private static int[] opening(int n,byte[] state,int f,int[] main,int[][] bank){
         int[] best=main.length>0&&main[0]/3==f?main:null;
         if(main.length<=1||best!=null)return best;
         for(int t=0;t<3;t++){
@@ -56,11 +59,18 @@ final class Grip {
                 if(m/3%3!=f%3)break;
                 if(n==2||m/3==f){waste=true;break;}
             }
-            if(waste || (best!=null&&best.length<=1+tail.length))continue;
+            int slot=6+move;
+            boolean keep=bank!=null&&slot<bank.length;
+            if(waste||!keep&&best!=null&&best.length<=1+tail.length)continue;
             int[] plan=new int[1+tail.length];plan[0]=move;
             System.arraycopy(tail,0,plan,1,tail.length);
             for(int m:tail)Puzzle.turn(n,s,m);
-            if(Puzzle.complete(n,s))best=plan;
+            if(Puzzle.complete(n,s)){
+                // The presenter can prefer a different turn of this same face.
+                // Reuse the search above, including runners-up, at no solver cost.
+                if(keep)bank[slot]=plan;
+                if(best==null||plan.length<best.length)best=plan;
+            }
         }
         return best;
     }
@@ -69,9 +79,11 @@ final class Grip {
      * first winner survives ties, so neither grip nor frame rate affects it. */
     static int[] compare(int n,byte[] state,int[] route,int[][] choices){
         int[] best=route;
+        // Entries 0..5 remain the shortest per face for manual selection.
+        if(choices.length>6)java.util.Arrays.fill(choices,6,choices.length,null);
         for(int f=0;f<6;f++){
             if(Thread.currentThread().isInterrupted())return best;
-            int[] plan=opening(n,state,f,route);
+            int[] plan=opening(n,state,f,route,choices);
             choices[f]=plan;
             if(plan!=null&&plan.length<best.length)best=plan;
         }
