@@ -5,6 +5,8 @@ struct Fit {
     int x=0, y=0, side=0;  // unrotated guide, rotated around its center
     float angle=0;
     int evidence=0;
+    // True only for a uniform grid supported by both its outline and internal seams.
+    bool solidGrid=false;
     Grid grid;
 };
 // Search a pair of regularly spaced perpendicular line families. A failed

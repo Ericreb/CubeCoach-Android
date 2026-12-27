@@ -10,6 +10,7 @@
 #include <stdexcept>
 #include <string>
 #include <vector>
+#include <random>
 
 namespace {
 constexpr int W=240,H=320;
@@ -104,12 +105,74 @@ void fixture(const std::string& argument){
                 detected.c_str(),gridString(guided,3).c_str());
     if(!expected.empty() && detected!=expected)throw std::runtime_error("Wrong fixture color grid");
 }
+
+// Exercise solid faces in six colors as well as single-color objects without
+// internal grid lines. Keep a separate recall measurement for hairline gaps.
+void solids(Frame& frame,int n){
+    int regular=0,thin=0,rejected=0;
+    for(int pattern=0;pattern<6;pattern++)for(char color:std::string("WYROGB")){
+        std::string face(n*n,color);
+        for(float angle:{0.f,3.f,17.f,35.f,40.f,90.f})for(float side:{104.f,144.f,163.f,191.f}){
+            Pose a{120,160,side,angle};
+            if(pattern<2)render(frame,n,face,a,pattern==1);
+            else{
+                float c=std::cos(angle*radians),s=std::sin(angle*radians);
+                for(int y=0;y<H;y++)for(int x=0;x<W;x++){
+                    float u=std::abs((x-a.cx)*c+(y-a.cy)*s);
+                    float v=std::abs((y-a.cy)*c-(x-a.cx)*s);
+                    bool inside=std::max(u,v)<side*.5f;
+                    if(pattern==3)inside=u+v<side*.5f;
+                    if(pattern==4)inside=std::hypot(u,v)<side*.5f;
+                    if(pattern==5)inside=inside&&std::max(u,v)>1;
+                    frame[y*W+x]=inside?(0xff000000u|palette[letters.find(color)]):0xff1a2231u;
+                }
+            }
+            auto fit=find(frame,n);
+            if(pattern>=2){
+                assert(!fit.solidGrid);
+                rejected++;
+            }else if(fit.solidGrid){
+                assert(fit.evidence&&gridString(fit.grid,n)==face);
+                (pattern==0?regular:thin)++;
+            }
+        }
+    }
+    std::printf("%dx%d uniform faces: regular %d/144, narrow %d/144, rejected %d flat objects\n",
+                n,n,regular,thin,rejected);
+    assert(regular==144&&thin>=90&&rejected==576);
+}
+
+void textures(){
+    std::mt19937 r(2026);
+    Frame frame(W*H);
+    for(int n:{2,3})for(int pattern=0;pattern<7;pattern++)for(int a=0;a<70;a++){
+        int gap=6+r()%14,cx=r()%gap,cy=r()%gap,amplitude=16+r()%28;
+        for(int j=0;j<240;j++)for(int i=0;i<320;i++){
+            int grad=0;
+            bool h=(i+cx)%gap==0,v=(j+cy)%gap==0;
+            switch(pattern){
+                case 0: grad=int(r()%(2*amplitude))-amplitude;break;
+                case 1: grad=h?-90:0;break;
+                case 2: grad=h||v?-90:0;break;
+                case 3: grad=h||v?-90:0;if(std::abs(i-160)>79||std::abs(j-120)>79)grad=-100;break;
+                case 4: grad=r()%10==0?-90:0;break;
+                case 5: grad=((i+cx)/gap+(j+cy)/gap)%2?-70:0;break;
+                case 6: grad=std::abs(.5*(std::cos((i+cx)*3.14/gap)+std::cos((j+cy)*3.14/gap)))>.7?-66:0;break;
+            }
+            frame[j*320+i]=0xff00100fu|((200+grad)<<16);
+        }
+        assert(!cube::follow(frame.data(),320,240,n,79,39,163).solidGrid);
+    }
+    std::puts("PASS rejected 980 textured backgrounds");
+}
 }
 int main(int argc,char** argv){
     std::setbuf(stdout,nullptr);
     Frame frame(W*H);
     for(int i=1;i<argc;i++)fixture(argv[i]);
+    textures();
     for(int n:{2,3}){
+        solids(frame,n);
         Score thin,lined,quarter;
         std::vector<double> timed;
         for(auto rgb:palette){

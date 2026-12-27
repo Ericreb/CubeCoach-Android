@@ -38,9 +38,43 @@ static Axis search(const int *h,int n,int size,int center,int range){
     return best;
 }
 struct Pose{float x,y,c,s,score;int side;};
-// A pose must have consistent contrast along actual edges, not merely peaks
-// in the full-frame projections. Look on both sides of each predicted seam.
-static float support(const Pose& a,const uint32_t* p,int w,int h,int n){
+// Sample the sticker interiors without the seams and the central logo.
+// A patterned surface can produce many edge votes despite having just one hue.
+static bool smoothStickers(const uint32_t* tile,int n,const Pose& pose,
+                           const uint32_t* pixels,int w,int h,uint8_t color){
+    int strong=0,total=0,cornerEdges=0,corners=0;
+    const int cell=96/n,pad=cell/5;
+    for(int y=pad;y<96-pad;y++)for(int x=pad;x<96-pad;x++){
+        int a=std::min(x%cell,cell-1-x%cell),b=std::min(y%cell,cell-1-y%cell);
+        if(std::min(a,b)<pad||std::min(a,b)>cell*3/10)continue;
+        int i=x+96*y,dx=x%cell<cell/2?2:-2,dy=y%cell<cell/2?192:-192;
+        bool edge=std::max(diff(tile[i],tile[i+dx]),diff(tile[i],tile[i+dy]))>=40;
+        strong+=edge;
+        ++total;
+        if(std::max(a,b)<=cell/4){cornerEdges+=edge;++corners;}
+    }
+    if(strong*100<6*total)return true;
+    // Printed centers can cover most of a tile. In that case require clean
+    // corners AND a change of color beyond at least two sides of the square.
+    if(cornerEdges*100>=6*corners)return false;
+    int distinct=0;
+    for(int side=0;side<4;side++){
+        int different=0;
+        for(int j=0;j<7;j++){
+            float d=(side<2?1:-1)*(.5f+.22f/n)*pose.side,t=(j-3)*pose.side/8.f;
+            float u=side%2?d:t,v=side%2?t:d;
+            int x=int(pose.x+u*pose.c-v*pose.s+.5f),y=int(pose.y+u*pose.s+v*pose.c+.5f);
+            if(x>=0&&x<w&&y>=0&&y<h&&classify(pixels[y*w+x])!=color)++different;
+        }
+        if(different>=5)++distinct;
+    }
+    return distinct>=2;
+}
+// Track the weakest support as well as the average over all grid lines.
+struct Lines {
+    int rim=100,cut=100; // weakest line in each family, percent of its samples with an edge
+};
+static float support(const Pose& a,const uint32_t* p,int w,int h,int n,Lines& lines){
     float points=0;
     auto at=[&](float u,float v){
         int x=int(a.x+u*a.c-v*a.s+.5f),y=int(a.y+u*a.s+v*a.c+.5f);
@@ -59,6 +93,8 @@ static float support(const Pose& a,const uint32_t* p,int w,int h,int n){
                 for(int k=-r+2;k<=r;k+=2)if(diff(q,read(d+k))>=42){++hits;break;}
             }
             if(hits>=n*2){++strong;if(i>0&&i<n)++middle;}
+            int& weakest=(i==0||i==n)?lines.rim:lines.cut;
+            weakest=std::min(weakest,100*hits/(n*5));
             points+=hits;
         }
         if(strong<n||!middle)return 0;
@@ -134,7 +170,8 @@ Fit follow(const uint32_t* p,int w,int h,int n,int x,int y,int side){
     float high=0;
     for(int k=0;k<angles;k++){
         auto q=candidates[k];if(q.score<=0)continue;
-        float ok=support(q,p,w,h,n);
+        Lines lines;
+        float ok=support(q,p,w,h,n,lines);
         if(ok<.53f)continue;
         for(int j=0;j<96;j++)for(int i=0;i<96;i++){
             float u=(i-48)*(q.side/96.f),v=(j-48)*(q.side/96.f);
@@ -150,6 +187,17 @@ Fit follow(const uint32_t* p,int w,int h,int n,int x,int y,int side){
             out.x=int(q.x-.5f*q.side+.5f);out.y=int(q.y-.5f*q.side+.5f);
             out.angle=axes[k].rotation*deg;out.evidence=int(ok*100);
             out.grid=g;
+            // A solid piece of paper can give n*n identical color votes. Require
+            // all four sides and every inner boundary, plus independent seam
+            // evidence from the resampled tile. Rounded, nearly gapless pieces
+            // still have visible joints near the corners of each sticker.
+            bool uniform=g.robust==n*n;
+            for(int i=0;i<n*n;i++)if(g.color[i]!=g.color[0]||g.agreement[i]<80)uniform=false;
+            const int seams=g.horizontal+g.vertical;
+            bool clear=seams>=(n==2?3:10);
+            bool narrow=lines.cut>=40 && seams>=(n==2?2:6);
+            out.solidGrid=uniform && out.evidence>=65 && lines.rim>=40 && lines.cut>=20
+                    && (clear||narrow) && smoothStickers(square,n,q,p,w,h,g.color[0]);
         }
     }
     return out;

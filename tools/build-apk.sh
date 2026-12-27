@@ -11,7 +11,7 @@ dir=out/package
 rm -rf "$dir"
 mkdir -p "$dir"/{lib,java,dex}
 src=app/src/main
-sed 's/<manifest /<manifest package="dev.cubecoach.vision" android:versionCode="4" android:versionName="0.4.0" /;s/<application /<application android:extractNativeLibs="true" /' "$src/AndroidManifest.xml" > "$dir/AndroidManifest.xml"
+sed 's/<manifest /<manifest package="dev.cubecoach.vision" android:versionCode="5" android:versionName="0.4.1" /;s/<application /<application android:extractNativeLibs="true" /' "$src/AndroidManifest.xml" > "$dir/AndroidManifest.xml"
 "$bt/aapt2" compile --dir "$src/res" -o "$dir/res.zip"
 "$bt/aapt2" link -I "$sdk" --min-sdk-version 26 --target-sdk-version 35 --manifest "$dir/AndroidManifest.xml" --java "$dir/java" -o "$dir/base.apk" "$dir/res.zip"
 mkdir -p "$dir/classes"
@@ -29,7 +29,7 @@ key=${COACH_DEBUG_KEY:-out/coach-debug.keystore}
 if [[ ! -f "$key" ]]; then
     keytool -genkeypair -keystore "$key" -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 3650 -dname "CN=CubeCoach Local Debug" >/dev/null
 fi
-"$bt/apksigner" sign --ks "$key" --ks-pass pass:android --key-pass pass:android --out out/CubeCoach-0.4.0.apk "$dir/aligned.apk"
-"$bt/apksigner" verify --verbose out/CubeCoach-0.4.0.apk
-"$bt/zipalign" -c -P 16 4 out/CubeCoach-0.4.0.apk
-"$bt/aapt" dump badging out/CubeCoach-0.4.0.apk |grep -E '^(package|sdkVersion|targetSdkVersion|native-code|uses-permission|launchable-activity)'
+"$bt/apksigner" sign --ks "$key" --ks-pass pass:android --key-pass pass:android --out out/CubeCoach-0.4.1.apk "$dir/aligned.apk"
+"$bt/apksigner" verify --verbose out/CubeCoach-0.4.1.apk
+"$bt/zipalign" -c -P 16 4 out/CubeCoach-0.4.1.apk
+"$bt/aapt" dump badging out/CubeCoach-0.4.1.apk |grep -E '^(package|sdkVersion|targetSdkVersion|native-code|uses-permission|launchable-activity)'

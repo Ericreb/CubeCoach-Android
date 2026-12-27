@@ -118,12 +118,13 @@ extern "C" JNIEXPORT void JNICALL API(follow)(JNIEnv* e,jclass,jintArray pix,
     auto fit=cube::follow(a,w,h,n,x,y,side);
     auto grid=fit.evidence?fit.grid:cube::guided(a,w,h,n,x,y,side);
     e->ReleaseIntArrayElements(pix,p,JNI_ABORT);
-    jint out[35]{};
+    jint out[36]{};
     for(int i=0;i<9;++i){
         out[i]=grid.color[i];out[i+9]=grid.agreement[i];out[i+18]=grid.rgb[i];
     }
     out[27]=grid.robust;out[28]=grid.horizontal;out[29]=grid.vertical;
     out[30]=fit.evidence?fit.x:x;out[31]=fit.evidence?fit.y:y;
     out[32]=fit.evidence?fit.side:side;out[33]=int(fit.angle*10000);out[34]=fit.evidence;
-    e->SetIntArrayRegion(result,0,35,out);
+    out[35]=fit.solidGrid?1:0;
+    e->SetIntArrayRegion(result,0,e->GetArrayLength(result)>=36?36:35,out);
 }

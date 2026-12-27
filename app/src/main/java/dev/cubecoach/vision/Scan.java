@@ -7,18 +7,20 @@ final class Scan {
     static final byte[] COLOR={-1,0,3,1,4,2,5};
     static final int[] ORDER={2,1,5,4,0,3};
     final int n;
-    final int[] measurements=new int[35],lastRGB=new int[9];
+    final int[] measurements=new int[36],lastRGB=new int[9];
     final byte[] cells;
     int x,y,side,w,h,seen,streak,quality;
-    boolean aligned,stable,ready,solid,follow,located,weakGrid,nearSolid;
+    boolean aligned,stable,ready,solid,follow,located,weakGrid,nearSolid,solidGrid;
     float roll;
     int evidence;
     long elapsed;
-    private long since,previous;
+    private long since,previous,solidSince;
+    private int solidFrames,anchorX,anchorY,anchorSide;
+    private float anchorRoll;
     Scan(int order){n=order;cells=new byte[n*n];reset();}
     void reset(){
         Arrays.fill(cells,(byte)-1);streak=seen=quality=0;
-        elapsed=since=previous=0;aligned=stable=ready=solid=located=weakGrid=nearSolid=false;roll=0;evidence=0;
+        elapsed=since=previous=0;aligned=stable=ready=solid=located=weakGrid=nearSolid=solidGrid=false;solidFrames=0;roll=0;evidence=0;
     }
     int target(int requested){return n==3 && cells[4]>=0?cells[4]:requested;}
     void push(int[] pixels,int width,int height,float cx,float cy,float fraction,long time){
@@ -64,8 +66,22 @@ final class Scan {
         weakGrid=follow&&seams<2*n*(n-1)-(located&&evidence>80?2:1);
         stable=streak>=4&&time-since>=170;
         elapsed=time-since;
-        ready=stable&&streak>=6&&elapsed>=(located?510:900)&&aligned&&!solid
-                &&!weakGrid&&!nearSolid;
+        solidGrid=solid&&located&&measurements[35]!=0;
+        if(!solidGrid)solidFrames=0;
+        else{
+            // Do not inherit time spent looking at an unstructured background
+            // of the same color. Restart if the detected grid moves too far.
+            int limit=Math.max(4,side/10);
+            if(!same||solidFrames==0||Math.abs(x-anchorX)>limit||Math.abs(y-anchorY)>limit
+                    ||Math.abs(side-anchorSide)>limit||Math.abs(roll-anchorRoll)>.23f){
+                solidFrames=0;solidSince=time;
+                anchorX=x;anchorY=y;anchorSide=side;anchorRoll=roll;
+            }
+            if(solidFrames<10000)solidFrames++;
+        }
+        ready=stable&&aligned&&(solid
+                ?solidFrames>=6&&time-solidSince>=720
+                :streak>=6&&elapsed>=(located?510:900)&&!weakGrid&&!nearSolid);
         previous=time;
     }
     boolean filled(byte[] state,int f){

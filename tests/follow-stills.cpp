@@ -10,6 +10,7 @@ static int test(bool resize){
     std::ifstream in("out/photos.raw",std::ios::binary), boxes("tests/guide-boxes.txt"), truth("out/scores");
     uint32_t frame[320*240],view[320*240];
     std::string name,expected,other;
+    int solid=0,passSolid=0,goodSolid=0;
     int count=0,hit=0,pass=0,good=0,found=0,located=0,matching=0;
     float x,y,s;
     while(in.read(reinterpret_cast<char*>(frame),sizeof(frame))){
@@ -26,6 +27,8 @@ static int test(bool resize){
         bool aligned=g.robust==9&&g.horizontal>=2&&g.vertical>=2&&text.find_first_not_of(text[0])!=std::string::npos
               &&g.horizontal+g.vertical>=(fit.evidence>80?10:11);
         for(char c:text)if(std::count(text.begin(),text.end(),c)>=8)aligned=false;
+        if(expected.find_first_not_of(expected[0])==std::string::npos)++solid;
+        if(fit.solidGrid){aligned=true;passSolid++;goodSolid+=text==expected;}
         hit+=text==expected;
         found+=fit.evidence>0;
         if(fit.evidence&&text==expected)++matching;
@@ -35,6 +38,7 @@ static int test(bool resize){
     }
     std::cout<<(resize?"resized":"original")<<" "<<count<<" frames; "<<matching<<" exact out of "<<found<<" located, "
              <<hit<<" exact with fallback. Static auto gate: "<<good<<"/"<<pass<<" exact ("<<located<<" located)\n";
+    std::cout<<"Uniform targets: "<<solid<<" candidates: "<<passSolid<<" exact: "<<goodSolid<<"\n";
     return count==103?0:1;
 }
 int main(){return test(false)||test(true);}

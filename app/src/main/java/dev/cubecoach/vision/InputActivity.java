@@ -163,7 +163,7 @@ public final class InputActivity extends Ui implements Feed.Listener {
     private void help(){
         dialog=true;
         new AlertDialog.Builder(this).setTitle("看着小魔方翻面")
-            .setMessage("让一个面大致朝向镜头。灰格还没读到，金边代表正在预览，绿边代表该面已收录。点小魔方或已录的缩略图可以核对。\n\n三阶按中心色分面，整颗翻动即可，每面停稳半秒到一秒。二阶没有中心，请按前、右、后、左、上、下顺序翻整颗。采集时不要拧层。\n\n连扫默认开。重复图案、纯色、三阶仅一格不同或弱边界请点按确认。自动框不合适时可点「自动找框」切换固定框，拖动可以平移。\n\n收齐后会尝试拼合各面的朝向。点「检查八角」可看立体提示。程序只在本机内存处理预览。")
+            .setMessage("让一个面大致朝向镜头。灰格还没读到，金边代表正在预览，绿边代表该面已收录。点小魔方或已录的缩略图可以核对。\n\n三阶按中心色分面，整颗翻动即可，每面停稳半秒到一秒。二阶没有中心，请按前、右、后、左、上、下顺序翻整颗。采集时不要拧层。\n\n连扫默认开。整面同色也能自动收录，请露出四条边和格缝，停稳约一秒。固定框下的纯色面、重复图案、三阶仅一格不同或边界不清时请点按收录。自动框不合适时可点「自动找框」切换固定框，拖动可以平移。\n\n收齐后会尝试拼合各面的朝向。点「检查八角」可看立体提示。程序只在本机内存处理预览。")
             .setPositiveButton("明白",null).setOnDismissListener(d->{dialog=false;resetScan();}).show();
     }
     private void modified(){original=unaligned=null;accepted=false;adjusted=null;pending=null;focus=-1;}
@@ -361,10 +361,14 @@ public final class InputActivity extends Ui implements Feed.Listener {
         else if(known&&!pose.matching){status="和已存图案不同 · 请核对朝向和颜色";warn=true;}
         else if(known)status=n==3?"已收录 · 翻到任意未录的中心色":"已收录 · 请翻到"+name(face);
         else if(!possible){status="有颜色超出数量 · 点按后核对";warn=true;}
-        else if(scan.solid)status="整面同色 · 请点按确认";
+        else if(auto&&!scan.untouched(state,f))status="已有手动填色 · 点按确认替换";
+        else if(scan.solid){
+            if(!auto||!scan.follow)status="整面同色 · 点「收录"+name(f)+"」";
+            else if(scan.solidGrid)status="已找到纯色面 · 保持一秒自动收录";
+            else {status="请露出四边和格缝，或点「收录"+name(f)+"」";warn=true;}
+        }
         else if(scan.nearSolid)status="仅一格不同 · 请核对后点按收录";
         else if(!scan.aligned||scan.weakGrid)status="边界不明显 · 对准后点按收录";
-        else if(auto&&!scan.untouched(state,f))status="已有手动填色 · 点按确认替换";
         else if(auto&&scan.follow&&!scan.located&&!smart)status="用固定框读色 · 保持对准或点按收录";
         else if(auto)status="已稳定 · 即将收录";
         else status="已读清 "+scan.seen+" 格 · 核对后收录";
@@ -386,13 +390,13 @@ public final class InputActivity extends Ui implements Feed.Listener {
         byte[] snapshot=ScanPose.canonical(n,scan.cells,turn);
         boolean duplicate=n==2&&pose.observed(scan,state,face)!=face;
         boolean check=scan.seen!=n*n || scan.quality!=n*n || !scan.fits(state,f);
-        if(!scan.untouched(state,f)||check||scan.solid||duplicate||Arrays.equals(snapshot,previousFace)){
+        if(!scan.untouched(state,f)||check||duplicate||Arrays.equals(snapshot,previousFace)){
             if(automatic)return;
             dialog=true;
             String msg=(!scan.untouched(state,f)?"会替换这一面的旧记录。\n":"")+
                 (scan.seen!=n*n?"未读清的格子将留空，请手动补色。":
                  !scan.fits(state,f)?"有颜色超出应有数量，请检查已录入的面。":
-                 scan.solid?"请确认是整面同色的魔方。":duplicate||Arrays.equals(snapshot,previousFace)?"与已录图案相同，请确认已翻面。":"请确认每格颜色和朝向。");
+                 duplicate||Arrays.equals(snapshot,previousFace)?"与已录图案相同，请确认已翻面。":"请确认每格颜色和朝向。");
             new AlertDialog.Builder(this).setTitle("录入"+name(f)+"？").setMessage(msg)
                 .setNegativeButton("重拍",null).setPositiveButton("录入并核对",(d,i)->storeFace(f,snapshot,true))
                 .setOnDismissListener(d->{dialog=false;resetScan();}).show();
@@ -495,7 +499,7 @@ public final class InputActivity extends Ui implements Feed.Listener {
                 for(int i=1;i<n;i++){
                     c.drawLine(l+i*u,t,l+i*u,b,pen);c.drawLine(l,t+i*u,r,t+i*u,pen);
                 }
-                pen.setStrokeWidth(dp(2));pen.setColor(scan.stable?MINT:WHITE);
+                pen.setStrokeWidth(dp(2));pen.setColor(scan.stable?(scan.solid&&!scan.solidGrid?GOLD:MINT):WHITE);
                 c.drawRoundRect(frame,dp(5),dp(5),pen);
                 float radius=Math.min(dp(13),u*.235f);
                 for(int i=0;i<n*n;i++){

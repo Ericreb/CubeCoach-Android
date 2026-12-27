@@ -6,11 +6,11 @@ mkdir -p out/host
 ${CXX:-c++} -std=c++17 -Wall -Wextra -Werror -O2 -Icore -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" -fPIC -shared core/vision.cpp core/guided.cpp core/follow.cpp core/scene.cpp core/puzzle.cpp app/src/main/cpp/puzzle_jni.cpp app/src/main/cpp/bridge.cpp -o out/host/libcoach.so
 J=app/src/main/java/dev/cubecoach/vision
 "$JAVA_HOME/bin/javac" -d out/host $J/Engine.java tests/NativeCheck.java $J/Puzzle.java tests/PuzzleBridgeCheck.java $J/CornerMath.java $J/Scan.java tests/CornerCheck.java tests/ScanCheck.java \
-    $J/LiveGeometry.java $J/ScanPose.java $J/FaceAlignment.java tests/AlignmentCheck.java tests/LiveGeometryCheck.java tests/PoseCheck.java tests/FlowCheck.java
+    $J/LiveGeometry.java $J/ScanPose.java $J/FaceAlignment.java tests/AlignmentCheck.java tests/LiveGeometryCheck.java tests/PoseCheck.java tests/FlowCheck.java tests/SolidFlowCheck.java
 "$JAVA_HOME/bin/java" -Djava.library.path=out/host -cp out/host dev.cubecoach.vision.NativeCheck
 "$JAVA_HOME/bin/java" -Djava.library.path=out/host -cp out/host dev.cubecoach.vision.PuzzleBridgeCheck
 "$JAVA_HOME/bin/java" -Djava.library.path=out/host -cp out/host dev.cubecoach.vision.CornerCheck
 "$JAVA_HOME/bin/java" -Djava.library.path=out/host -cp out/host dev.cubecoach.vision.ScanCheck "$@"
-for check in AlignmentCheck LiveGeometryCheck PoseCheck FlowCheck; do
+for check in AlignmentCheck LiveGeometryCheck PoseCheck FlowCheck SolidFlowCheck; do
     "$JAVA_HOME/bin/java" -Djava.library.path=out/host -cp out/host dev.cubecoach.vision."$check"
 done
