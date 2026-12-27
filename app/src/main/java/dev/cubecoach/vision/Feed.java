@@ -112,10 +112,12 @@ final class Feed {
             // Overlap YUV, grid and fold work with the previous UI callback.
             // Only one result may be awaiting display. Flow always starts
             // at the last *delivered* frame so a dropped frame costs no motion.
+            long processingStart=System.nanoTime();
             prepared.push(pix,w,h,.5f,.5f,.68f,SystemClock.elapsedRealtime());
             Flank side=n==3&&prepared.edge<0?prepared.wide(pix):null;
             if(!busy.compareAndSet(false,true))return;
             optics.read(pix,prepared,side,SystemClock.elapsedRealtime());
+            prepared.cameraNanos=System.nanoTime()-processingStart;
             prepared.optics=optics;prepared.requestedFps=requestedRate;
         }
         long now=SystemClock.elapsedRealtime();

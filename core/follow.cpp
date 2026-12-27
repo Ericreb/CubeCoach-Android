@@ -377,11 +377,33 @@ Fit follow(const uint32_t* p,int w,int h,int n,int x,int y,int side){
     // Resample a small tile only for plausible poses. The original preview
     // and its color overlay stay in camera coordinates.
     thread_local uint32_t square[96*96];
-    float high=0;
+    float high=0,maskedScore=0;
+    Fit masked;
     for(int k=0;k<angles;k++){
         auto q=candidates[k];if(q.score<=0)continue;
         Lines lines;
         float ok=support(q,p,w,h,n,lines);
+        // Three equally spaced lines may have been indexed one row off
+        // when thumbs hide the fourth. Check the other four origins using
+        // independent edges. Never shift because a color is expected.
+        if(n==3&&ok>=.48f&&lines.rim<27){
+            const Pose base=q;
+            float bestRim=ok+.002f*lines.rim+.08f;
+            for(int offset=0;offset<4;offset++){
+                Pose alt=base;
+                float step=alt.side*(offset>=2?-.33333f:.33333f);
+                alt.x+=step*(offset&1?-alt.s:alt.c);
+                alt.y+=step*(offset&1?alt.c:alt.s);
+                float pad=.45f*alt.side*(alt.c+std::abs(alt.s));
+                if(alt.x<pad||alt.x>w-pad||alt.y<pad||alt.y>h-pad)continue;
+                Lines borders;
+                float score=support(alt,p,w,h,n,borders);
+                float merit=score+.002f*borders.rim;
+                if(score>=.63f&&borders.cut>=20&&borders.rim>=33&&merit>bestRim){
+                    bestRim=merit;ok=score;lines=borders;q=alt;
+                }
+            }
+        }
         if(ok<.53f)continue;
         for(int j=0;j<96;j++)for(int i=0;i<96;i++){
             float u=(i-48)*(q.side/96.f),v=(j-48)*(q.side/96.f);
@@ -390,7 +412,22 @@ Fit follow(const uint32_t* p,int w,int h,int n,int x,int y,int side){
             square[j*96+i]=p[b*w+a];
         }
         auto g=guided(square,96,96,n,0,0,96);
-        if(g.robust<n*n-1||g.vertical<n-1||g.horizontal<n-1)continue;
+        if(g.vertical<n-1||g.horizontal<n-1)continue;
+        if(g.robust<n*n-1){
+            // A finger can cover more than one sticker. Retain the measured
+            // geometry only if its outer rim AND both seam families survive.
+            // This is never a full scan or a fallback for a pair.
+            if(n==3&&g.robust>=6&&ok>=.60f&&lines.rim>=25&&lines.cut>=20){
+                float strength=q.score*ok*g.robust;
+                if(strength>maskedScore){
+                    maskedScore=strength;
+                    masked.x=int(q.x-.5f*q.side+.5f);masked.y=int(q.y-.5f*q.side+.5f);
+                    masked.side=q.side;masked.angle=axes[k].rotation*deg;
+                    masked.evidence=int(ok*100);masked.grid=g;
+                }
+            }
+            continue;
+        }
         float score=q.score*(.6f+.4f*ok)*(g.robust==n*n?1.f:.75f);
         if(score>high){
             high=score;out.side=q.side;
@@ -422,6 +459,6 @@ Fit follow(const uint32_t* p,int w,int h,int n,int x,int y,int side){
         }
         if(sideView.evidence)return sideView;
     }
-    return out;
+    return out.evidence?out:masked;
 }
 }

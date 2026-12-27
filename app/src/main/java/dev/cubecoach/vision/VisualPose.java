@@ -8,7 +8,8 @@ import static dev.cubecoach.vision.LiveGeometry.*;
  * Matrix rows are screen right, up and towards viewer in cube coordinates.
  */
 final class VisualPose {
-    static final int LOST=0,GRID=1,PAIR=2,FOLD=3,FLOW=4;
+    static final int LOST=0,GRID=1,PAIR=2,FOLD=3,FLOW=4,MODEL=5;
+    final CubeRegistration model=new CubeRegistration();
     final float[] basis=new float[9];
     private final float[] scratch=new float[9];
     private final float[] candidate=new float[9],q0=new float[4],q1=new float[4];
@@ -19,7 +20,7 @@ final class VisualPose {
     boolean moved;
     private static final float Q=1.57079633f;
 
-    void reset(){input=last=anchor=-1;foldTime=-1000;proposed=grip=-1;count=source=points=0;moved=false;}
+    void reset(){model.reset();input=last=anchor=-1;foldTime=-1000;proposed=grip=-1;count=source=points=0;moved=false;}
     private static float limit(float v,float n){return Math.max(-n,Math.min(n,v));}
     private static void spin(float[] m,float angle){
         float c=(float)Math.cos(angle),s=(float)Math.sin(angle);
@@ -53,13 +54,37 @@ final class VisualPose {
         return true;
     }
 
+    boolean registered(Scan s,int[] pixels,byte[] state,Flank f,long now){
+        long start=System.nanoTime();
+        boolean ok=model.update(s,pixels,state,f,now);
+        model.nanos=System.nanoTime()-start;
+        if(!ok)return false;
+        float gap=grip<0?0:separation(model.fit,basis);
+        moved=gap>.32f;
+        if(grip<0||now-last>260)System.arraycopy(model.fit,0,basis,0,9);
+        else{
+            quaternion(basis,q0);quaternion(model.fit,q1);
+            interpolate(q0,q1,gap<.025f?.36f:gap<.10f?.69f:.88f,basis);
+        }
+        points=model.points;grip=model.grip;last=input=anchor=now;
+        source=MODEL;count=0;proposed=-1;measure();return true;
+    }
+    // No absolute model fit: accept only verified grid evidence, or use
+    // short motion propagation. Never promote an isolated center or ridge
+    // to an absolute orientation when all 54 stickers are already known.
+    boolean coast(Optics o,int g,float angle,int edge,float tilt,long now){
+        return fuse(o,g,angle,edge,tilt,g>=0,now,false);
+    }
     boolean update(Optics o,int g,float roll,int edge,float amount,boolean exact,long now){
+        return fuse(o,g,roll,edge,amount,exact,now,true);
+    }
+    private boolean fuse(Optics o,int g,float roll,int edge,float amount,boolean exact,long now,boolean ridge){
         if(input>=0&&(now<input||now-input>270)||last>=0&&now-last>270)reset();
         input=now;
         moved=false;points=o==null?0:o.points;
         boolean predicted=now-anchor<=680&&predict(o);
         int kind=edge<0?GRID:PAIR;
-        if(edge<0&&!exact&&o!=null&&o.ridge!=null){
+        if(ridge&&edge<0&&!exact&&o!=null&&o.ridge!=null){
             Ridge r=o.ridge;
             g=Witness.pose(r.front,r.side,r.edge);edge=r.edge;roll=r.roll;amount=r.tilt;
             kind=FOLD;
@@ -124,6 +149,6 @@ final class VisualPose {
         degrees=(float)Math.toDegrees(Math.acos(Math.min(1,largest)));
     }
     String name(){
-        return source==FLOW?"光流":source==FOLD?"双面估计":source==PAIR?"双面":source==GRID?"单面":"重定位";
+        return source==MODEL?"拟合":source==FLOW?"光流":source==FOLD?"双面估计":source==PAIR?"双面":source==GRID?"单面":"重定位";
     }
 }

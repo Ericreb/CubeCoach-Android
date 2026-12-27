@@ -184,6 +184,15 @@ final class Sight {
         cue=Grip.local(g,m);
         phase=other>=0?FIX:GUIDE;
     }
+    // A partial reading is independent of the full-grid vote run. Do not
+    // reconstruct or submit a synthetic nine-sticker observation.
+    void partial(int grip,boolean after){
+        settled=true;pose=grip;
+        if(after){phase=ACCEPT;cue=goal=-1;return;}
+        tracker.armed=tracker.unchanged=true;
+        tracker.grip=grip;tracker.poses=1<<grip;
+        arrow(grip,move);
+    }
     private boolean observable(int f){
         if(score[f]==0)return false;
         // A resolved side hint can orient a symmetric face. If a single-view

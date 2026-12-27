@@ -23,6 +23,8 @@ import java.util.Arrays;
  * only. No data goes into six-face capture, the solver or the step matcher. */
 public final class TrackActivity extends Ui implements Feed.Listener {
     private final Scan scan=new Scan(3);
+    private final CaptureFusion fusion=new CaptureFusion();
+    private boolean mapped;
     private final VisualPose pose=new VisualPose();
     private final byte[] colors=new byte[54],sample=new byte[54];
     private final int[] rank=new int[6],votes=new int[6],seenAt=new int[6],level=new int[6];
@@ -86,7 +88,7 @@ public final class TrackActivity extends Ui implements Feed.Listener {
         reset();
     }
     private void reset(){
-        scan.reset();pose.reset();metrics.reset();
+        scan.reset();pose.reset();metrics.reset();fusion.reset();mapped=false;
         Arrays.fill(colors,(byte)-1);
         Arrays.fill(rank,0);Arrays.fill(votes,0);
         for(int i=0;i<6;i++)colors[9*i+4]=(byte)i;
@@ -126,7 +128,7 @@ public final class TrackActivity extends Ui implements Feed.Listener {
     }
     private void stop(){
         if(feed!=null){feed.close();feed=null;}
-        metrics.reset();pose.reset();scan.reset();
+        metrics.reset();pose.reset();scan.reset();fusion.reset();
         Arrays.fill(votes,0);
         lens.image=null;lens.invalidate();
         degrees.setText("—");
@@ -154,8 +156,19 @@ public final class TrackActivity extends Ui implements Feed.Listener {
         level[f]=confidence;seenAt[f]=frameNo;
         if(++votes[f]<3||now-since[f]<90)return;
         System.arraycopy(sample,start,colors,start,9);
+        finishFace(f,confidence);
+    }
+    private void finishFace(int f,int confidence){
         if(rank[f]==0)memory.setText(++faces+" / 6 面");
         rank[f]=confidence;
+        // Standalone tracking may learn the six faces in any order. Wait
+        // for a unique legal assembly before trusting their relative rolls.
+        if(faces==6&&!mapped){
+            FaceAlignment assembled=FaceAlignment.find(3,colors);
+            if(assembled.legal.size()==1&&assembled.twisted.isEmpty()){
+                System.arraycopy(assembled.legal.get(0),0,colors,0,54);mapped=true;
+            }
+        }
     }
     // A previously unseen face has four possible rolls. Pick the one closest
     // to the continuous orientation, even through the +/-45 degree wrap.
@@ -191,23 +204,35 @@ public final class TrackActivity extends Ui implements Feed.Listener {
         byte[] a=flank==null?scan.cells:flank.front,b=flank==null?scan.neighbor:flank.cells;
         int g=-1;
         boolean exact=false;
+        boolean merged=false;
+        if(edge<0&&!mapped)merged=fusion.push(scan,pixels,colors,null,now,true);
+        else fusion.reset();
         if(edge>=0&&Witness.seen(a)>=6&&Witness.seen(b)>=3){
             g=Witness.pose(a[4],b[4],edge);
             exact=g>=0;
-        }else if(edge<0&&scan.located&&scan.quality>=7&&a[4]>=0&&
+        }else if(edge<0&&scan.located&&a[4]>=0&&
+                (mapped||fusion.verifiedGrid||scan.solidGrid)&&
                 (scan.optics==null||scan.optics.ridge==null)){
+            if(fusion.showing)a=fusion.preview;
             int f=a[4],predicted=quarter(f);
             int match=ScanPose.match(3,colors,f,a,predicted);
+            if(!mapped&&fusion.seenTurn>=0)match=fusion.seenTurn;
             exact=match>=0;
             g=4*f+(exact?match:predicted);
         }
-        boolean tracked=pose.update(scan.optics,g,roll,edge,tilt,exact,now);
+        boolean tracked=mapped?
+            pose.registered(scan,pixels,colors,flank,now)||
+            pose.coast(scan.optics,edge<0&&exact?g:-1,roll,-1,0,now):
+            pose.update(scan.optics,g,roll,edge,tilt,exact,now);
         if(tracked){
             boolean direct=g>=0&&pose.grip==g&&(pose.source==VisualPose.GRID||pose.source==VisualPose.PAIR);
-            if(direct&&edge>=0){
+            if(!mapped&&direct&&edge>=0){
                 keep(a,g,2,now);
-                keep(b,Witness.neighbor(g,edge),2,now);
-            }else if(direct&&scan.quality==9&&scan.aligned&&(!scan.solid||scan.solidGrid))
+                if(!mapped)keep(b,Witness.neighbor(g,edge),2,now);
+            }else if(!mapped&&direct&&merged&&fusion.face==g/4){
+                System.arraycopy(ScanPose.canonical(3,fusion.preview,g&3),0,colors,9*(g/4),9);
+                finishFace(g/4,1);
+            }else if(!mapped&&direct&&fusion.rawSafe&&scan.quality==9&&scan.aligned&&(!scan.solid||scan.solidGrid))
                 keep(a,g,1,now);
             cube.followPose(3,colors,pose,direct?a:null,rank[pose.grip/4]>0);
         }
@@ -216,7 +241,9 @@ public final class TrackActivity extends Ui implements Feed.Listener {
         if(now-lastText>=145){
             lastText=now;
             degrees.setText(tracked?Math.round(pose.degrees)+"°":"—");
-            message.setText(tracked?"转动整颗，观察上方模型 · 灰格还没看清":
+            message.setText(mapped&&pose.source==VisualPose.MODEL?"已匹配 "+pose.model.points+" 格 · 只翻整颗，拧层后请重置":
+                fusion.showing&&fusion.partial?"本面已读 "+fusion.verified+"/9 格 · 挪动手指补齐":
+                tracked?"转动整颗，观察上方模型 · 灰格还没看清":
                 faces>0?"正在重新定位 · 露出中心和格缝":"露出一面，再慢慢倾斜 · 无需扫齐六面");
         }
         lens.invalidate();

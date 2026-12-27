@@ -11,11 +11,16 @@ final class MetricsBar extends TextView {
     private final ModelPose.Meter analysis=new ModelPose.Meter(),poses=new ModelPose.Meter();
     private long last,refresh,started;
     private int sensor=-1;
-    private String poseInfo="";
+    private String poseInfo="",fitInfo="";
     private int requested;
     void pose(VisualPose v){
         if(System.nanoTime()-refresh<185_000_000L)return;
+        fitInfo=v.source==VisualPose.MODEL?"  匹配 "+v.model.points+" 格  得分 "+v.model.confidence+"  "+millis(v.model.nanos):"";
         poseInfo=v.source==VisualPose.LOST?"重定位":v.name()+" "+Math.round(v.degrees)+"°";
+    }
+    private static String millis(long ns){
+        long tenth=(ns+50000)/100000;
+        return (tenth/10)+"."+(tenth%10)+"ms";
     }
     private String phase="等待画面",details="";
     private boolean expanded;
@@ -41,7 +46,7 @@ final class MetricsBar extends TextView {
     }
     void reset(){
         removeCallbacks(watchdog);
-        sensor=-1;poseInfo="";requested=0;analysis.reset();poses.reset();started=last=refresh=0;
+        sensor=-1;poseInfo=fitInfo="";requested=0;analysis.reset();poses.reset();started=last=refresh=0;
         phase="等待画面";details="";setText("相机 —    分析 —    姿态 —    绘制 — FPS    ·    等待画面");
     }
     @Override protected void onDetachedFromWindow(){reset();super.onDetachedFromWindow();}
@@ -76,6 +81,8 @@ final class MetricsBar extends TextView {
             phase=s.oblique?"斜面待核":s.located?"单面 "+state:s.follow?"找框":"固定框";
             details=s.quality+"/"+s.cells.length+" 格  "+state;
         }
+        if(!fitInfo.isEmpty())details=fitInfo.trim()+"  "+state;
+        if(s.cameraNanos>0)phase="找框 "+millis(s.cameraNanos);
         report(now);
     }
 }

@@ -5,6 +5,7 @@ import java.util.Arrays;
 /** Temporal gate shared between live input and the frame-replay tests. */
 final class Scan {
     int requestedFps;
+    long cameraNanos;
     Optics optics; // A borrowed camera-frame measurement, never capture evidence.
     static final byte[] COLOR={-1,0,3,1,4,2,5};
     static final int[] ORDER={2,1,5,4,0,3};
@@ -41,6 +42,7 @@ final class Scan {
     void push(int[] pixels,int width,int height,float cx,float cy,float fraction,long time,Scan prepared){
         if(!follow||prepared==this||prepared!=null&&(prepared.w!=width||prepared.h!=height||n!=prepared.n||
                 cx!=.5f||cy!=.5f||fraction!=.68f))prepared=null;
+        cameraNanos=prepared==null?0:prepared.cameraNanos;
         requestedFps=prepared==null?0:prepared.requestedFps;
         optics=prepared==null?null:prepared.optics;
         searched=prepared!=null&&prepared.searched;

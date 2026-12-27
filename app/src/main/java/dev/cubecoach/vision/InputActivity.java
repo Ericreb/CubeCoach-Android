@@ -24,6 +24,7 @@ public final class InputActivity extends Ui implements Feed.Listener {
     private Board board;
     private Scan scan;
     private final SolidCapture solidCapture=new SolidCapture();
+    private final CaptureFusion fusion=new CaptureFusion();
     private LiveCube model;
     private MetricsBar metrics;
     private ScanPose pose;
@@ -185,7 +186,7 @@ public final class InputActivity extends Ui implements Feed.Listener {
     private void help(){
         dialog=true;
         new AlertDialog.Builder(this).setTitle("看着小魔方翻面")
-            .setMessage("让一个面大致朝向镜头。灰格还没读到，金边代表正在预览，绿边代表该面已收录。点小魔方或已录的缩略图可以核对。\n\n三阶按中心色分面，整颗翻动即可，每面停稳半秒到一秒。二阶没有中心，请按前、右、后、左、上、下顺序翻整颗。采集时不要拧层。\n\n连扫默认开。纯色面也能自动收录。让整面入框，停稳约一秒。三阶会检查色块交界处的缝隙，最后一面还会核对前五面的颜色数量。固定框下的纯色面、重复图案、三阶仅一格不同或边界不清时请点按收录。自动框不合适时可点「自动找框」切换固定框，拖动可以平移。\n\n收齐后会尝试拼合各面的朝向。后置连扫通过校验后会自动进入实景跟练。若有多种拼法，稍微倾斜，露出一条邻面，或点「实景跟练」核对。点「检查八角」可看立体提示。程序只在本机内存处理预览。")
+            .setMessage("让一个面大致朝向镜头。灰格还没读到，金边代表正在预览，绿边代表该面已收录。点小魔方或已录的缩略图可以核对。\n\n三阶按中心色分面。自动找框连扫时，可保持这一面朝前，挪动手指露出问号处。绿圈代表刚才已看清的格子，九格读齐会自动收录。二阶没有中心，请按前、右、后、左、上、下顺序翻整颗。采集时不要拧层。\n\n连扫默认开。纯色面也能自动收录。让整面入框，停稳约一秒。三阶会检查色块交界处的缝隙，最后一面还会核对前五面的颜色数量。固定框下的纯色面、重复图案、三阶仅一格不同或边界不清时请点按收录。自动框不合适时可点「自动找框」切换固定框，拖动可以平移。\n\n收齐后会尝试拼合各面的朝向。后置连扫通过校验后会自动进入实景跟练。若有多种拼法，稍微倾斜，露出一条邻面，或点「实景跟练」核对。点「检查八角」可看立体提示。程序只在本机内存处理预览。")
             .setPositiveButton("明白",null).setOnDismissListener(d->{dialog=false;resetScan();}).show();
     }
     private void modified(){inReview=false;original=unaligned=null;accepted=false;adjusted=null;pending=null;focus=-1;}
@@ -390,7 +391,7 @@ public final class InputActivity extends Ui implements Feed.Listener {
         feed=new Feed(this,false,front,n,getWindowManager().getDefaultDisplay().getRotation()*90,this);
         feed.start();
     }
-    private void resetScan(){pairChoice=null;pairCount=0;lastUp=-1;upStreak=0;scan.reset();solidCapture.reset();if(save!=null&&video)enabled(save,false);if(board!=null)board.invalidate();}
+    private void resetScan(){pairChoice=null;pairCount=0;lastUp=-1;upStreak=0;scan.reset();solidCapture.reset();fusion.reset();if(save!=null&&video)enabled(save,false);if(board!=null)board.invalidate();}
     private void stop(){
         if(feed!=null){feed.close();feed=null;}
         metrics.reset();livePose.reset();error=null;drag=false;resetScan();board.image=null;
@@ -398,8 +399,12 @@ public final class InputActivity extends Ui implements Feed.Listener {
     }
     private boolean displayFrame(long now,Flank side,int g,byte[] a,boolean exact){
         int edge=side==null?scan.edge:side.edge;
-        boolean seen=livePose.update(scan.optics,g,side==null?scan.roll:side.roll,
-            edge,side==null?scan.tilt:side.tilt,exact,now);
+        // Never reinterpret a rejected square as a newly oriented face.
+        // Only propagate prior motion until fresh geometry is available.
+        boolean rejected=n==3&&scan.follow&&scan.located&&side==null&&g<0&&!fusion.verifiedGrid;
+        boolean seen=rejected?livePose.coast(scan.optics,-1,0,-1,0,now):
+            livePose.update(scan.optics,g,side==null?scan.roll:side.roll,
+                edge,side==null?scan.tilt:side.tilt,exact,now);
         metrics.pose(livePose);
         if(seen){
             boolean direct=g>=0&&livePose.grip==g&&
@@ -435,7 +440,7 @@ public final class InputActivity extends Ui implements Feed.Listener {
             metrics.sample(sensor,scan,side,seen,"核对",pairCount);
             // An oblique sample is for verification only. Do not project a
             // square guide on it, or mix it with square capture evidence.
-            solidCapture.reset();upStreak=0;
+            solidCapture.reset();fusion.reset();upStreak=0;
             boolean checking=pending!=null&&auto&&!front&&!inReview&&scan.edge>=0;
             byte[] choice=checking&&scan.stable?Sight.distinguish(pending,scan.cells,scan.neighbor,scan.edge):null;
             if(choice!=pairChoice){pairChoice=choice;pairCount=0;}
@@ -453,13 +458,27 @@ public final class InputActivity extends Ui implements Feed.Listener {
         boolean known=scan.filled(state,f);
         boolean good=scan.stable&&!drag;
         boolean extra=auto&&solidCapture.push(scan,pixels,state,f,previousFace,t);
-        boolean smart=(extra||scan.mayAutoSave(state,f,previousFace))&&!duplicate;
+        // Keep every observation in the same position on the same face.
+        // An oblique pair, manual adjustment or explicit re-entry ends it.
+        boolean fused=false;
+        boolean validate=n==3&&scan.follow&&side==null;
+        if(validate)fused=fusion.push(scan,pixels,state,previousFace,t,auto&&!drag&&!known);
+        else fusion.reset();
+        boolean smart=(extra||scan.mayAutoSave(state,f,previousFace))&&!duplicate&&fusion.rawSafe;
         boolean possible=scan.fits(state,f);
         boolean recent=t-savedAt<950&&lastMessage!=null;
         boolean complete=doneCount()==6;
-        boolean found=pose.update(scan,state,f);
-        if(found&&g<0)indicate(f);
-        boolean tracked=displayFrame(t,side,g>=0?g:found?4*f+pose.turns:-1,a,g>=0||found&&pose.matching);
+        boolean reliable=!validate||fusion.verifiedGrid||scan.solidGrid||solidCapture.watching()
+            ||(scan.solid&&scan.located&&scan.evidence>=80)
+            ||(!scan.located&&scan.ready);
+        boolean found=reliable&&pose.update(scan,state,f);
+        boolean assembling=fusion.showing&&fusion.face==f;
+        if(assembling)a=fusion.preview;
+        boolean recognized=fusion.seenTurn>=0;
+        if((found||assembling||recognized)&&g<0)indicate(f);
+        int turn=recognized?fusion.seenTurn:pose.face==f?pose.turns:ScanPose.predict(pose.face,pose.turns,f);
+        int grip=g>=0?g:(found||assembling||recognized?4*f+turn:-1);
+        boolean tracked=displayFrame(t,side,grip,a,g>=0||recognized||found&&pose.matching);
         metrics.sample(sensor,scan,side,tracked,scan.stable?"稳定":found?"跟踪":"读色",0);
         String status;
         boolean warn=false;
@@ -485,7 +504,15 @@ public final class InputActivity extends Ui implements Feed.Listener {
             else status=adjusted!=null?adjusted+" · 可求解":"六面齐全 · 校验通过，可以求解";
             warn=err!=0||pending!=null;
         }
+        else if(assembling&&fusion.overflow){status="有颜色超出数量 · 请核对已录的面";warn=true;}
+        else if(assembling&&fusion.partial){
+            if(fusion.verified==9)status="本面已读齐 · 保持片刻";
+            else if(fusion.verified>0)status="已读 "+fusion.verified+" / 9 格 · 露出问号处，稍停";
+            else status="正在逐格读色 · 保持这面朝前";
+        }
         else if(recent)status=lastMessage;
+        else if(recognized)status="已收录 · 翻到任意未录的中心色";
+        else if(!fusion.rawSafe&&!known&&scan.untouched(state,f))status="露出中心和边缘 · 手指可换位置";
         else if(scan.seen==0)status="移近魔方，露出完整的一面";
         else if(scan.seen<n*n||scan.quality<n*n)status="读清 "+scan.quality+" / "+n*n+" 格 · 稍停并避开反光";
         else if(found&&known&&pose.matching)status=n==3?"已收录 · 翻到任意未录的中心色":"已收录 · 请翻到"+name(face);
@@ -509,9 +536,12 @@ public final class InputActivity extends Ui implements Feed.Listener {
         text(read,n==2?axes(face):"");
         enabled(save,true);
         text(save,scan.seen==0?"定格核对":duplicate?"仍录为"+Puzzle.LABEL[face]+"面":known?"重录"+name(f):
-            scan.seen<n*n?"定格补色":"收录"+name(f));
+            (assembling?fusion.verified<n*n:scan.seen<n*n)?"定格补色":"收录"+name(f));
         board.invalidate();
-        if(auto&&good&&smart&&found&&t-savedAt>700)capture(true);
+        if(fused&&assembling&&t-savedAt>700){
+            // Only verified observations enter state automatically.
+            storeFace(f,ScanPose.canonical(3,fusion.preview,turn),false);
+        }else if(auto&&good&&smart&&found&&t-savedAt>700)capture(true);
     }
     private void text(TextView v,String s){if(!s.contentEquals(v.getText()))v.setText(s);}
     @Override public void error(String message){
@@ -523,15 +553,20 @@ public final class InputActivity extends Ui implements Feed.Listener {
         if(!video||board.image==null||dialog||drag)return;
         int f=scan.target(face);
         int turn=n==3&&pose.face==f?pose.turns:0;
-        byte[] snapshot=ScanPose.canonical(n,scan.cells,turn);
+        // Freeze the visible overlay, including any genuine unknowns. If
+        // previously observed colors differ from the raw frame, require
+        // review so tapping never silently saves a finger as a sticker.
+        boolean assembling=!automatic&&fusion.showing&&fusion.partial&&fusion.face==f;
+        byte[] snapshot=ScanPose.canonical(n,assembling?fusion.preview:scan.cells,turn);
         boolean duplicate=n==2&&pose.observed(scan,state,face)!=face;
-        boolean check=scan.seen!=n*n || scan.quality!=n*n || !scan.fits(state,f);
+        boolean incomplete=assembling?fusion.verified<n*n:scan.seen<n*n;
+        boolean check=assembling||incomplete||scan.quality!=n*n||!scan.fits(state,f);
         if(!scan.untouched(state,f)||check||duplicate||Arrays.equals(snapshot,previousFace)){
             if(automatic)return;
             dialog=true;
             String msg=(!scan.untouched(state,f)?"会替换这一面的旧记录。\n":"")+
-                (scan.seen!=n*n?"未读清的格子将留空，请手动补色。":
-                 !scan.fits(state,f)?"有颜色超出应有数量，请检查已录入的面。":
+                (incomplete?"请核对可见颜色，并手动补上空格。":
+                 (assembling?fusion.overflow:!scan.fits(state,f))?"有颜色超出应有数量，请检查已录入的面。":
                  duplicate||Arrays.equals(snapshot,previousFace)?"与已录图案相同，请确认已翻面。":"请确认每格颜色和朝向。");
             new AlertDialog.Builder(this).setTitle("录入"+name(f)+"？").setMessage(msg)
                 .setNegativeButton("重拍",null).setPositiveButton("录入并核对",(d,i)->storeFace(f,snapshot,true))
@@ -641,7 +676,8 @@ public final class InputActivity extends Ui implements Feed.Listener {
                 c.drawRoundRect(frame,dp(5),dp(5),pen);
                 float radius=Math.min(dp(13),u*.235f);
                 for(int i=0;i<n*n;i++){
-                    int color=scan.cells[i];
+                    int color=fusion.showing?fusion.preview[i]:scan.cells[i];
+                    boolean retained=fusion.showing&&(fusion.remembered&(1<<i))!=0;
                     float a=l+(i%n+.5f)*u,d=t+(i/n+.5f)*u;
                     pen.setStyle(Paint.Style.FILL);pen.setColor(0xee0b1324);c.drawCircle(a,d,radius+dp(2),pen);
                     pen.setColor(color<0?SOFT:Puzzle.INK[color]);c.drawCircle(a,d,radius,pen);
@@ -649,8 +685,8 @@ public final class InputActivity extends Ui implements Feed.Listener {
                     c.save();c.rotate(-angle,a,d);
                     labelAt(c,symbol,a,d,color<0||color==5||color==1?WHITE:BG,radius*1.05f);
                     c.restore();
-                    if(scan.measurements[9+i]<72){
-                        pen.setStyle(Paint.Style.STROKE);pen.setStrokeWidth(dp(2));pen.setColor(GOLD);
+                    if(retained||color<0||scan.measurements[9+i]<72){
+                        pen.setStyle(Paint.Style.STROKE);pen.setStrokeWidth(dp(2));pen.setColor(retained?MINT:GOLD);
                         c.drawCircle(a,d,radius+dp(2),pen);
                     }
                 }

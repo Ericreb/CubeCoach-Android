@@ -49,10 +49,7 @@ final class LiveCube extends View {
     void followPose(int order,byte[] state,VisualPose v,byte[] live,boolean saved){
         if(v.grip<0||v.source==VisualPose.LOST)return;
         System.arraycopy(v.basis,0,liveMatrix,0,9);
-        // A very small illustrative bias near straight-on leaves depth
-        // visible. Fade to the measured basis at 25 degrees.
-        float bias=Math.max(0,1-v.degrees/25f);
-        tilt(liveMatrix,.22f*bias,.19f*bias);
+        // Live tracking uses camera orientation, including a square head-on view.
         overrideBasis=true;
         try{track(order,state,v.grip,0,-1,0,live,saved);}
         finally{overrideBasis=false;}

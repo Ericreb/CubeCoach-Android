@@ -159,3 +159,25 @@ extern "C" JNIEXPORT jboolean JNICALL API(lines)(JNIEnv* e,jclass,jintArray pixe
     e->SetFloatArrayRegion(result,0,5,out);
     return ok;
 }
+
+#include "reproject.hpp"
+// In/out is [basis(9), centerX, centerY, span, score, hits, conflicts, centers, edges].
+extern "C" JNIEXPORT void JNICALL API(registerCube)(JNIEnv* e,jclass,jintArray pix,
+    jint w,jint h,jbyteArray state,jfloatArray data){
+    if(!pixelsOK(e,pix,w,h)||!state||!data||e->GetArrayLength(state)!=54||
+        e->GetArrayLength(data)<17)return;
+    jfloat a[17];jbyte labels[54];
+    e->GetFloatArrayRegion(data,0,12,a);e->GetByteArrayRegion(state,0,54,labels);
+    for(int i=0;i<12;i++)if(!std::isfinite(a[i])||(i<9&&std::abs(a[i])>1.01f))return;
+    cube::reproject::Pose pose{{},a[9],a[10],a[11]};
+    std::copy(a,a+9,pose.r);
+    auto image=e->GetIntArrayElements(pix,nullptr);
+    if(!image)return;
+    cube::reproject::Fit fit{reinterpret_cast<const uint32_t*>(image),w,h,labels,1.32f*std::min(w,h)};
+    auto score=fit.refine(pose);
+    e->ReleaseIntArrayElements(pix,image,JNI_ABORT);
+    std::copy(pose.r,pose.r+9,a);
+    a[9]=pose.x;a[10]=pose.y;a[11]=pose.size;a[12]=score.value;
+    a[13]=score.match;a[14]=score.conflict;a[15]=score.centers;a[16]=score.support;
+    e->SetFloatArrayRegion(data,0,17,a);
+}

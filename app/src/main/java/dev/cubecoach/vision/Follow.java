@@ -9,6 +9,7 @@ import static dev.cubecoach.vision.Sight.*;
  */
 final class Follow {
     final Sight base;
+    final PartialGuide partial=new PartialGuide();
     private final Witness witness=new Witness();
     private final Motion motion=new Motion();
     int edge=-1, glimpse=-1, movement;
@@ -39,7 +40,7 @@ final class Follow {
         clearPair();anchorGrip=-1;
         heldCue=heldGrip=heldEdge=issued=-1;
         holdUntil=lastView=0;verifying=uncertain=false;
-        motion.reset();base.resetVotes();
+        motion.reset();base.resetVotes();partial.reset();
     }
     private void clearPair(){
         flank=null;pairGrip=pairEdge=-1;pairResult=Witness.UNKNOWN;swapped=false;
@@ -81,7 +82,7 @@ final class Follow {
     // Share the same verification gate between native complete pairs and
     // shallow-tilt fits. Do not merge sticker samples from different times.
     private boolean pair(byte[] a,byte[] b,int side,float tilt,long now){
-        base.interrupt();base.gap();
+        partial.reset();base.interrupt();base.gap();
         int result=pairResult=witness.read(base,a,b,side);
         if(result==Witness.UNKNOWN||!base.tracker.armed&&result!=Witness.BEFORE){
             // A new observation must first establish the expected BEFORE
@@ -159,14 +160,16 @@ final class Follow {
               Math.abs(s.y+s.side*.5f-lastY)>lastSize*.19f||
               Math.abs(s.side-lastSize)>lastSize*.22f))return true;
         if(fromFlat&&Math.abs(s.roll-lastRoll)>.31f)return true;
-        if(base.n==3&&s.cells[4]>=0&&s.cells[4]!=heldGrip/4)return true;
+        byte[] present=partial.masked?partial.cells:s.cells;
+        if(base.n==3&&present[4]>=0&&present[4]!=heldGrip/4)return true;
         int area=base.n*base.n,errors=0;
         for(int i=0;i<area;i++){
             int k=LiveGeometry.screenIndex(base.n,i,heldGrip);
-            if(s.cells[k]>=0&&s.cells[k]!=base.tracker.state[area*(heldGrip/4)+i])errors++;
+            if(present[k]>=0&&present[k]!=base.tracker.state[area*(heldGrip/4)+i])errors++;
         }
         // One imperfectly classified sticker under a finger is common.
         // A fully resolved changed view, even a one-cell change, takes priority.
+        if(partial.masked)return errors!=0;
         if(errors>=2||errors!=0&&s.quality==area&&s.aligned)return true;
         if(errors==0&&s.quality==area&&s.aligned)lastView=now;
         return false;
@@ -184,7 +187,7 @@ final class Follow {
             // motion, re-issuing from a different flat view is safe only
             // if this image rules out the intended result at EVERY roll.
             // A settled measured BEFORE pair already performed that test.
-            if(base.n==3&&issued>=0&&pairResult!=Witness.BEFORE&&
+            if(base.n==3&&issued>=0&&!partial.active&&pairResult!=Witness.BEFORE&&
                     (uncertain||heldGrip!=base.pose)&&
                     Grip.matches(3,base.tracker.after[base.move],s.cells)!=0){
                 uncertain=true;
@@ -245,7 +248,24 @@ final class Follow {
         }
         // Never feed a previous display pose back in as a new observation.
         base.pose=-1;
-        if(base.frame(s,pixels,top,now))return true;
+        int result=PartialGuide.NONE;
+        if(base.other>=0||pixels==null)partial.reset();
+        else result=partial.update(base,s,pixels,now);
+        // The full-color voter may keep counting real clear frames during a
+        // handoff, but may not turn a masked sample into a completed move.
+        // Partial frames break consecutive full votes, and vice versa for
+        // a geometrically incompatible image.
+        if(partial.masked){
+            base.interrupt();base.gap();
+        }else if(base.frame(s,pixels,top,now)){
+            partial.active=false;return true;
+        }
+        if(result!=PartialGuide.NONE&&base.other<0&&base.cue<0){
+            clear();anchorGrip=partial.grip;
+            base.partial(partial.grip,result==PartialGuide.AFTER);
+            return result==PartialGuide.AFTER;
+        }
+        partial.active=false;
         int g=base.pose;
         if(ready&&s.stable&&g<0&&pending<0&&base.other<0&&base.phase==PIVOT&&
                 Integer.bitCount(Grip.matches(3,base.tracker.state,s.cells))>1){
