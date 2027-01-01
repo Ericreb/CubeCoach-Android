@@ -2,6 +2,8 @@
 
 [简体中文](README.md) · English
 
+> **[⬇ Download the APK · 0.15.0 UI preview](https://github.com/Ericreb/CubeCoach-Android/releases/download/v0.15.0/CubeCoach-0.15.0.apk)** · Android 8.0+ · [Install notes and SHA-256](https://github.com/Ericreb/CubeCoach-Android/releases/tag/v0.15.0)
+
 Scan all six faces of a 2×2 or 3×3 cube with your Android phone. **AR arrows point to the layer to turn** on the live camera view. CubeCoach checks the turn before advancing to the next move. **Recognition, solving and move verification run offline** on your phone. No account required.
 
 | Scan the colors | Follow the arrow | Finish the solve |
@@ -9,8 +11,6 @@ Scan all six faces of a 2×2 or 3×3 cube with your Android phone. **AR arrows p
 | <img src="docs/media/scan.jpg" width="230" alt="The rear camera labels the nine colors on one face of a 3×3 cube"> | <img src="docs/media/turn.webp" width="230" alt="A rightward turn of the bottom layer is verified and the remaining move count drops from 19 to 18"> | <img src="docs/media/solved.jpg" width="230" alt="The app reports a completed 3×3 solve in 19 moves"> |
 
 [Watch highlights from a 3×3 solve · 20 s, silent MP4](docs/media/demo.mp4) · [All 8 screenshots and controls](docs/gallery.md)
-
-**0.15.0 UI preview · Android 8.0 or later**
 
 This preview updates the home screen, scanning, color editor, guided practice and virtual cube. It uses the recognition and solving logic from 0.14.0. In one recorded test on Android 16, CubeCoach guided a 3×3 solve in 19 moves. You can also scramble a virtual cube and replay a solution without a camera. [Device observations and build checks](docs/validation-0.15.0.md)
 
