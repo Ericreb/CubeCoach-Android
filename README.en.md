@@ -1,12 +1,18 @@
-# CubeCoach
+# CubeCoach · Offline AR Cube Coach
 
 [简体中文](README.md) · English
 
-CubeCoach helps you solve a 2×2 or 3×3 cube offline on Android. Scan all six faces with the rear camera, then follow the arrows on your screen. The app updates the move count when it can verify a turn. You can also scramble a virtual cube, try a move and replay a solution without a camera.
+Scan all six faces of a 2×2 or 3×3 cube with your Android phone. **AR arrows point to the layer to turn** on the live camera view. CubeCoach checks the turn before advancing to the next move. **Recognition, solving and move verification run offline** on your phone. No account required.
+
+| Scan the colors | Follow the arrow | Finish the solve |
+| :---: | :---: | :---: |
+| <img src="docs/media/scan.jpg" width="230" alt="The rear camera labels the nine colors on one face of a 3×3 cube"> | <img src="docs/media/turn.webp" width="230" alt="A rightward turn of the bottom layer is verified and the remaining move count drops from 19 to 18"> | <img src="docs/media/solved.jpg" width="230" alt="The app reports a completed 3×3 solve in 19 moves"> |
+
+[Watch highlights from a 3×3 solve · 20 s, silent MP4](docs/media/demo.mp4) · [All 8 screenshots and controls](docs/gallery.md)
 
 **0.15.0 UI preview · Android 8.0 or later**
 
-This version updates the home screen, scanning, color editor, guided practice and virtual cube. It uses the recognition and solving logic from 0.14.0. The [validation notes](docs/validation-0.15.0.md) describe desktop regression checks. Camera performance, gestures, layout and frame rate still need testing on phones.
+This preview updates the home screen, scanning, color editor, guided practice and virtual cube. It uses the recognition and solving logic from 0.14.0. In one recorded test on Android 16, CubeCoach guided a 3×3 solve in 19 moves. You can also scramble a virtual cube and replay a solution without a camera. [Device observations and build checks](docs/validation-0.15.0.md)
 
 [Development guide](docs/DEVELOPMENT.md) · [Architecture](docs/ARCHITECTURE.md) · [Version history](docs/README-0.14.0.md#范围与验证) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
 
@@ -47,7 +53,7 @@ Install JDK 17, Android SDK Platform 35, Build Tools 34.0.0, NDK 27.3.13750724 a
 
 Gradle compiles the native C++ library from source. No previous APK or release signing key is required. The expected output is `app/build/outputs/apk/debug/app-debug.apk`. With one authorized test device connected and Platform Tools on your path, run `adb install app/build/outputs/apk/debug/app-debug.apk`.
 
-A clean Gradle build passed on Ubuntu 24.04 for arm64-v8a, armeabi-v7a, x86 and x86_64. Linux C++ and JNI tests and Windows JVM and drawing tests also passed. Device testing is still pending. The original 0.15.0 test APK used a separate packaging process. This preview uses the application ID `dev.cubecoach.vision.ui` and can coexist with 0.14.0. Android blocks an in-place update if the same application ID is signed with a different key.
+A clean Gradle build passed on Ubuntu 24.04 for arm64-v8a, armeabi-v7a, x86 and x86_64. Linux C++ and JNI tests and Windows JVM and drawing tests also passed. Android instrumentation tests are still pending. The original 0.15.0 test APK used a separate packaging process. This preview uses the application ID `dev.cubecoach.vision.ui` and can coexist with 0.14.0. Android blocks an in-place update if the same application ID is signed with a different key.
 
 ## Optional ESP32-S3 experiment
 
