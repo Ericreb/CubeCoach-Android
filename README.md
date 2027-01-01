@@ -2,6 +2,8 @@
 
 简体中文 · [English](README.en.md)
 
+> **[⬇ 下载 APK · 0.15.0 界面测试版](https://github.com/Ericreb/CubeCoach-Android/releases/download/v0.15.0/CubeCoach-0.15.0.apk)** · Android 8.0 及以上 · [安装说明与校验值](https://github.com/Ericreb/CubeCoach-Android/releases/tag/v0.15.0)
+
 用 Android 手机扫一遍魔方的六个面，跟着**实景 AR 箭头**拧手里的魔方。CubeCoach 会看你拧了哪一层，确认动作后才进入下一步。二阶和三阶都能用，**识别、求解和动作核对全在手机上完成**，无需联网或登录。
 
 | 相机识别色格 | 实景跟练与核对 | 六面还原 |
@@ -9,8 +11,6 @@
 | <img src="docs/media/scan.jpg" width="230" alt="后置相机识别三阶魔方，九个色格各有颜色标注"> | <img src="docs/media/turn.webp" width="230" alt="实拍动图，按箭头将下排向右拧，核对后剩余步数由 19 减至 18"> | <img src="docs/media/solved.jpg" width="230" alt="三阶魔方还原完成，本次用了 19 步"> |
 
 [三阶真机演示节选 · 20 秒静音 MP4](docs/media/demo.mp4) · [全部 8 张截图与操作说明](docs/gallery.md)
-
-**0.15.0 界面测试版 · Android 8.0 及以上**
 
 本版更新了首页、扫描、填色、跟练和虚拟魔方界面，沿用 0.14.0 的识别与求解核心。一次 Android 16 真机实测中，应用引导用户用 19 步还原三阶魔方。手边没有实物时，也可以打乱虚拟魔方，逐步回放解法。[查看实测与构建记录](docs/validation-0.15.0.md)
 
