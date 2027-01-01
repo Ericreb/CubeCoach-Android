@@ -32,7 +32,7 @@ Linux 或 macOS
 ./gradlew :app:assembleDebug
 ```
 
-**验证状态**　以上是根据 [Android 模块](../app/build.gradle) 和 [CMake 配置](../app/src/main/cpp/CMakeLists.txt) 整理的预期步骤。0.15.0 现有交付记录尚未验证全新检出后的 Gradle 构建。
+**验证状态**　在 Ubuntu 24.04 全新检出后，按 [Android 模块](../app/build.gradle) 和 [CMake 配置](../app/src/main/cpp/CMakeLists.txt) 编译四种 ABI，调试构建已通过。Windows 和 macOS 上的 Gradle 构建仍待复测，详见[本版验证记录](validation-0.15.0.md)。
 
 成功时预计生成 `app/build/outputs/apk/debug/app-debug.apk`，其中的 `libcoach.so` 由当前 C++ 源码编译。若使用 Android Studio，可选中 `app` 模块和测试设备启动。使用命令行时，先确认 `adb devices` 只列出一台已授权测试设备，再运行以下命令。
 

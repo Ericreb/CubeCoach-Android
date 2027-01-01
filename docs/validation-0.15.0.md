@@ -2,7 +2,18 @@
 
 本页整理 0.15.0 原始测试包的交付记录。Android 应用 ID 为 `dev.cubecoach.vision.ui`，版本代码为 18。下文的历史结果仅适用于当时记录的代码、安装包和测试输入。要复核当前检出版本，请从[开发指南](DEVELOPMENT.md)选择构建和测试命令。
 
-**仍待确认**　原始记录未验证全新检出后的 Gradle 构建，也未在手机或模拟器执行本版 Android 仪器测试。布局、手势、相机识别和帧率仍需设备复测。
+## 开源准备期间的独立复测
+
+此次复测基于 v0.15.0 的应用、算法、固件及测试源码。以下命令已在[持续集成环境](../.github/workflows/ci.yml)通过。主机上复测了 Windows 组。构建结果不代表实际手机上的帧率、相机识别效果或触摸体验。
+
+| 环境 | 命令 | 结果 |
+| --- | --- | --- |
+| Ubuntu 24.04，JDK 17，SDK 35，NDK 27.3.13750724 | `./gradlew --no-daemon :app:assembleDebug` | 全新检出，Wrapper 校验通过，CMake 编译 arm64-v8a、armeabi-v7a、x86、x86_64，生成调试包。未使用旧 APK |
+| Ubuntu 24.04 | `sh tests/run.sh` 与 `sh tests/jni.sh` | C++ 检测、求解、跟踪及加载主机原生库的 JNI 回归通过 |
+| Windows，JDK 17 | `.\tests\auto-jvm.ps1` 与 `.\tests\arrow-ui.ps1` | 13 组回归、3,312 个动画采样及静态对照通过 |
+| Ubuntu 24.04，Python 3 | `python3 tests/partitions.py` | 16 MiB 分区、两个 5 MiB 应用槽及 8 KiB OTA 元数据的静态检查通过 |
+
+**仍待确认**　本版 Android 仪器测试未在手机或模拟器执行。下方列出待测的设备用例。ESP32-S3 未做实板验证。
 
 ## 原始测试包与回归记录
 

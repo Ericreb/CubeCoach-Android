@@ -47,7 +47,7 @@ Install JDK 17, Android SDK Platform 35, Build Tools 34.0.0, NDK 27.3.13750724 a
 
 Gradle compiles the native C++ library from source. No previous APK or release signing key is required. The expected output is `app/build/outputs/apk/debug/app-debug.apk`. With one authorized test device connected and Platform Tools on your path, run `adb install app/build/outputs/apk/debug/app-debug.apk`.
 
-The original 0.15.0 test APK used a separate packaging process. Its validation record does not cover a clean Gradle build. This preview uses the application ID `dev.cubecoach.vision.ui` and can coexist with 0.14.0. Android blocks an in-place update if the same application ID is signed with a different key.
+A clean Gradle build passed on Ubuntu 24.04 for arm64-v8a, armeabi-v7a, x86 and x86_64. Linux C++ and JNI tests and Windows JVM and drawing tests also passed. Device testing is still pending. The original 0.15.0 test APK used a separate packaging process. This preview uses the application ID `dev.cubecoach.vision.ui` and can coexist with 0.14.0. Android blocks an in-place update if the same application ID is signed with a different key.
 
 ## Optional ESP32-S3 experiment
 
@@ -55,4 +55,4 @@ The Android app works on its own. The [ESP32-S3 timing probe](docs/device.md) us
 
 ## License
 
-Copyright © Ericreb. CubeCoach project code is licensed under the [GNU General Public License version 3 only (GPL-3.0-only)](LICENSE). See [third-party notices](THIRD_PARTY_NOTICES.md) for third-party components and test dependencies.
+Copyright © Ericreb. CubeCoach's original code, documentation, icons and interface assets are licensed under the [GNU General Public License version 3 only (GPL-3.0-only)](LICENSE). See [third-party notices](THIRD_PARTY_NOTICES.md) for third-party components and test dependencies.

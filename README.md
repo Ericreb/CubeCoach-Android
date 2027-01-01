@@ -6,7 +6,8 @@ CubeCoach 帮你在 Android 手机上离线还原二阶和三阶魔方。用后�
 
 **0.15.0 界面测试版 · Android 8.0 及以上**
 
-本版重做了首页、扫描、填色、跟练和虚拟魔方界面，沿用 0.14.0 的识别与求解核心。已有桌面回归记录，手机上的识别效果、手势、布局与帧率仍待验证。[查看验证范围](docs/validation-0.15.0.md)
+
+本版重做了首页、扫描、填色、跟练和虚拟魔方界面，沿用 0.14.0 的识别与求解核心。Android 源码构建、Linux 原生测试和 Windows 回归测试已通过。手机上的识别效果、手势、布局与帧率仍待验证。[查看验证范围](docs/validation-0.15.0.md)
 
 [从源码构建](docs/DEVELOPMENT.md) · [代码结构](docs/ARCHITECTURE.md) · [历史版本](docs/README-0.14.0.md#范围与验证) · [参与贡献](CONTRIBUTING.md) · [安全反馈](SECURITY.md)
 
@@ -45,7 +46,7 @@ CubeCoach 帮你在 Android 手机上离线还原二阶和三阶魔方。用后�
 | Windows PowerShell | `.\gradlew.bat :app:assembleDebug` |
 | Linux 或 macOS | `./gradlew :app:assembleDebug` |
 
-Gradle 会从源码编译 C++ 核心，无需旧版 APK 或发布密钥。预期输出为 `app/build/outputs/apk/debug/app-debug.apk`。原始 0.15.0 测试包采用另一套打包流程，交付记录未覆盖上述全新检出构建。环境配置、安装和测试步骤见[开发指南](docs/DEVELOPMENT.md)。
+Gradle 从源码编译 C++ 核心，无需旧版 APK 或发布密钥。输出为 `app/build/outputs/apk/debug/app-debug.apk`。这条路径已在 Ubuntu 24.04 上验证。原始 0.15.0 测试包采用另一套打包流程。环境配置、安装和测试步骤见[开发指南](docs/DEVELOPMENT.md)。
 
 应用 ID 为 `dev.cubecoach.vision.ui`，可与 0.14.0 并装。签名不同的同包名构建无法直接互相覆盖。
 
@@ -55,4 +56,4 @@ Gradle 会从源码编译 C++ 核心，无需旧版 APK 或发布密钥。预期
 
 ## 许可证
 
-Copyright © Ericreb。CubeCoach 项目代码采用 [GNU GPL 第 3 版（仅此版本，GPL-3.0-only）](LICENSE)。第三方组件和测试依赖见[第三方声明](THIRD_PARTY_NOTICES.md)。
+Copyright © Ericreb。CubeCoach 自有代码、文档、图标和界面素材采用 [GNU GPL 第 3 版（仅此版本，GPL-3.0-only）](LICENSE)。第三方组件和测试依赖见[第三方声明](THIRD_PARTY_NOTICES.md)。
