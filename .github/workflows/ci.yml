@@ -1,0 +1,70 @@
+name: CubeCoach CI
+
+"on":
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cube-ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  host:
+    name: Linux C++ and JNI tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test the C++ core
+        run: sh tests/run.sh
+      - name: Test the native library with JDK 17
+        run: JAVA_HOME="$JAVA_HOME_17_X64" sh tests/jni.sh
+      - name: Check partition bounds
+        run: python3 tests/partitions.py
+
+  windows:
+    name: Windows JVM and arrows
+    runs-on: windows-2025
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Run reference and drawing tests
+        shell: pwsh
+        run: |
+          $env:JAVA_HOME = $env:JAVA_HOME_17_X64
+          .\tests\auto-jvm.ps1
+          .\tests\arrow-ui.ps1
+
+  android:
+    name: Android debug build from source
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify Gradle 8.9 wrapper and distribution settings
+        working-directory: gradle/wrapper
+        run: |
+          # Update both checksums together from https://gradle.org/release-checksums/
+          echo '498495120a03b9a6ab5d155f5de3c8f0d986a449153702fb80fc80e134484f17  gradle-wrapper.jar' | sha256sum --check
+          grep -Fxq 'distributionUrl=https\://services.gradle.org/distributions/gradle-8.9-bin.zip' gradle-wrapper.properties
+          grep -Fxq 'distributionSha256Sum=d725d707bfabd4dfdc958c624003b3c80accc03f7037b5122c4b1d0ef15cecab' gradle-wrapper.properties
+      - name: Select JDK 17
+        run: |
+          echo "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
+          echo "$JAVA_HOME_17_X64/bin" >> "$GITHUB_PATH"
+      - name: Install Android SDK, NDK and CMake
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            'platforms;android-35' 'build-tools;34.0.0' 'ndk;27.3.13750724' 'cmake;3.22.1'
+      - name: Build the app and native libraries
+        run: ./gradlew --no-daemon :app:assembleDebug

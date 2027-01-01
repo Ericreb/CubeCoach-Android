@@ -1,0 +1,9 @@
+*.sh text eol=lf
+gradlew text eol=lf
+*.bat text eol=crlf
+*.ps1 text eol=lf
+*.yml text eol=lf
+*.md text eol=lf
+*.jar binary
+*.apk binary
+*.bundle binary

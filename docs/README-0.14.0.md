@@ -1,5 +1,7 @@
 # CubeCoach 魔方教练 0.14.0
 
+> **历史版本 0.14.0**　这里的入口、菜单、包名、签名和构建步骤均对应当时的测试包。若使用 0.15.0，请看[项目首页](../README.md)和[开发指南](DEVELOPMENT.md)。
+
 二阶、三阶离线录入和还原测试版。相机画面只在手机内存中处理，无需账号或网络。录入六面时只翻整颗魔方，保持各层不动。
 
 ## 看一个箭头，做一个动作
@@ -50,7 +52,7 @@
 
 ## 先试连续追踪
 
-首页选「三阶」→「追踪测试」，只需要拿起魔方翻动，不用先录完六面。已看清的格子会着色，未看清的格子保留深色占位。返回首页点「相机录入 · AR」即可正常求解。追踪测试只观察整颗换握。若拧动单层，请点「重置」。详见 [0.8.0 验证记录](docs/validation-0.8.0.md)。
+首页选「三阶」→「追踪测试」，只需要拿起魔方翻动，不用先录完六面。已看清的格子会着色，未看清的格子保留深色占位。返回首页点「相机录入 · AR」即可正常求解。追踪测试只观察整颗换握。若拧动单层，请点「重置」。详见 [0.8.0 验证记录](validation-0.8.0.md)。
 
 ## 实景跟练
 
@@ -130,7 +132,29 @@ U、R、F、D、L、B 依次指初始视角的上、右、前、下、左、后�
 
 ## 范围与验证
 
-本次测试见 [0.14.0 验证记录](docs/validation-0.14.0.md)。上一版见 [0.13.0 验证记录](docs/validation-0.13.0.md)。历史版本见 [0.12.0 验证记录](docs/validation-0.12.0.md)。遮挡和换面核对见 [0.11.0 验证记录](docs/validation-0.11.0.md)。换面初版见 [0.10.0 验证记录](docs/validation-0.10.0.md)。三阶转动核对见 [0.9.0 验证记录](docs/validation-0.9.0.md)。上版遮挡试验见 [0.8.0 验证记录](docs/validation-0.8.0.md)。追踪试验见 [0.7.0 验证记录](docs/validation-0.7.0.md)。历史测试见 [0.6.1 双面跟练与帧率](docs/validation-0.6.1.md)。轻倾测试见 [0.6 轻倾核对](docs/validation-0.6.md)。历史测试见 [0.5.1 实景复核](docs/validation-0.5.1.md)。另见 [0.5 实景跟练](docs/validation-0.5.md)。往期见 [0.4.1 纯色面回归](docs/validation-0.4.1.md) 和 [0.4 验证](docs/validation-0.4.md)。之前版本见 [0.3 验证](docs/validation-0.3.md)、[求解器验证](docs/validation-0.2.md) 及 [单面实验存档](docs/validation.md)。固件目录保留 [ESP32-S3 测速工程和 OTA 分区](docs/device.md)，此次没有新固件，也没有实板性能结论。
+以下记录按版本列出，可用于确认某个功能最初的验证范围。当前界面测试版见 [0.15.0 验证记录](validation-0.15.0.md)。
+
+| 版本 | 验证重点 |
+| --- | --- |
+| [0.14.0](validation-0.14.0.md) | 换面与等待提示 |
+| [0.13.0](validation-0.13.0.md) | 自动跟练与镜头计步 |
+| [0.12.0](validation-0.12.0.md) | 正面半圈与实时模型 |
+| [0.11.0](validation-0.11.0.md) | 遮挡后的动作判断与换面核对 |
+| [0.10.0](validation-0.10.0.md) | 区分整颗换面与转层 |
+| [0.9.0](validation-0.9.0.md) | 背层演示、轻倾复核与正面转动 |
+| [0.8.0](validation-0.8.0.md) | 遮挡识别与追踪 |
+| [0.7.0](validation-0.7.0.md) | 连续追踪实验 |
+| [0.6.1](validation-0.6.1.md) | 双面跟练与帧率 |
+| [0.6.0](validation-0.6.md) | 三阶轻倾核对与减少换面 |
+| [0.5.1](validation-0.5.1.md) | 实景复核与观察面选择 |
+| [0.5.0](validation-0.5.md) | 实景跟练与路线选择 |
+| [0.4.1](validation-0.4.1.md) | 纯色面连扫 |
+| [0.4.0](validation-0.4.md) | 连扫与 3D 提示 |
+| [0.3.0](validation-0.3.md) | 取色与自动收录 |
+| [0.2.0](validation-0.2.md) | 二阶、三阶快速求解 |
+| [0.1.0](validation.md) | 单面识别原型 |
+
+固件目录保留 [ESP32-S3 测速工程和 OTA 分区](device.md)，0.14.0 没有新固件，也没有实板性能结论。
 
 ## 工程与构建
 
@@ -139,4 +163,4 @@ U、R、F、D、L、B 依次指初始视角的上、右、前、下、左、后�
 - `core/follow.cpp` 负责找框，`core/guided.cpp` 取色，Scan 和 SolidCapture 判断是否收录，ScanPose 对照面名和图案，FaceAlignment 搜索方向，LiveCube 与 LiveGeometry 负责扫描预览和扭角演示。
 - Android Studio 打开项目根目录。Windows 可用 JDK 17、Gradle Wrapper 8.9、AGP 8.7.3、SDK 35、NDK 27.3.13750724 和 CMake 3.22.1，执行 `.\gradlew.bat :app:assembleDebug`。首次构建需要下载依赖。此路径未在 Windows 实测。
 - 本次在 Windows 使用 tools/build-auto.ps1 编译 Java 层并复用原版的四个本地库，详见验证记录。也可在 Linux 全量构建。设置 ANDROID_HOME、ANDROID_NDK_HOME、JAVA_HOME，使用 SDK 35、Build Tools 35.0.1、NDK r27d、JDK 21 和 zip，执行 `bash tools/build-apk.sh`。最低 Android 8.0，含 arm64-v8a、armeabi-v7a、x86、x86_64。脚本首次运行会生成本地调试密钥。签名私钥不随源码提供，自己构建的 APK 通常无法覆盖安装这份测试包。
-- 分发压缩包里另有本地 Git 历史。解压后进入 CubeCoach 目录，可运行 `git clone history/CubeCoach.bundle ../CubeCoach-git` 恢复仓库。标签 v0.1.0、v0.2.0、v0.3.0、v0.4.0、v0.4.1、v0.5.0、v0.5.1、v0.6.0、v0.6.1、v0.7.0、v0.8.0、v0.9.0、v0.10.0、v0.11.0、v0.12.0、v0.13.0 和 v0.14.0 可用于对比。Gradle Wrapper 许可见 [Gradle 许可证](gradle/GRADLE-LICENSE.txt)。
+- 历史分发包附带的 Git 备份不属于普通源码检出内容。各版本的验证说明见上表。Gradle Wrapper 的许可见 [Gradle 许可证](../gradle/GRADLE-LICENSE.txt)。

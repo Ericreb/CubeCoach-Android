@@ -19,3 +19,19 @@ tests/android/classes/
 tests/android/dex/
 tests/android/code.jar
 *.apk.idsig
+
+# Private signing material, local settings and archives
+.env
+.env.*
+!.env.example
+*.p12
+*.pfx
+*.pem
+*.key
+*.bundle
+*.aab
+key.properties
+keystore.properties
+signing.properties
+local-only/
+*.log
